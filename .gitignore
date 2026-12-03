@@ -4,3 +4,7 @@
 *.log
 report/*_cache/
 report/*_files/
+*.zip
+video/seg/
+video/slides/
+video/audio/

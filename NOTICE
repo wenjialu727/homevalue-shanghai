@@ -1,0 +1,22 @@
+HomeValue Shanghai
+Copyright 2026 Wen Jialu (student ID 2451316), Tongji University.
+
+This repository contains code, figures, model objects and documentation
+produced for the course "Statistical Analysis & Modeling" (Fall 2026).
+
+Third-party data
+---------------
+data/raw/sh.csv is a mirror of the public Lianjia (链家) Shanghai
+second-hand housing listing dataset, 2017 cross-section, 28,201 records,
+distributed under the Apache License 2.0.
+Original dataset: Heywhale 链家二手房数据集 (小鲸, 2017).
+Mirror: https://gitlab.scnet.cn:9002/dataset/yiziqinx/Lianjia_Second-hand_Housing_Dataset
+
+The data is used for coursework only. No warranty is given on the
+accuracy of listing prices; all figures in this repository are estimates
+produced by the scripts in code/ with random seed 20261203.
+
+Statistical software
+--------------------
+R 4.6.1 with lme4, pROC, MASS, e1071, tidyverse, shiny and bslib.
+See README.md for the full dependency list.

@@ -16,12 +16,18 @@ data/processed  cleaned datasets produced by preprocessing scripts
 code/           analysis, preprocessing and modeling scripts
 app/            Shiny prototype system
 results/        model objects, metric tables and diagnostics
-report/         R Markdown project report
-docs/adr/       architecture decision records
+report/         Word/PDF project report and the script that builds it
+docs/           review documents, ADRs, data dictionary, app screenshots
 figures/        generated plots
 video/          video abstract assets
 CONTEXT.md      domain glossary
+LICENSE         Apache License 2.0
+NOTICE          data attribution
 ```
+
+Key documents: [data dictionary](docs/data-dictionary.md),
+[domain glossary](CONTEXT.md), [review records](docs/),
+[final report](report/2451316-统计分析与建模期末报告.pdf).
 
 ## Data source
 
@@ -148,6 +154,36 @@ AIC/BIC in the training-set comparison table are ML for all three models:
 AIC(m3) = -19154.9 in ML vs -18961.2 under REML, and the REML value is not
 comparable with the AIC of `lm`.
 
+## Prototype screenshots
+
+The app is served at `127.0.0.1:8787` by `Rscript run_app.R`. Screenshots below
+were taken from the running instance (Chrome 1440×900, headless capture).
+
+| Tab | Screenshot |
+|---|---|
+| Overview | ![Overview](docs/screenshots/01-overview.png) |
+| EDA | ![EDA](docs/screenshots/02-eda.png) |
+| Preprocessing | ![Preprocessing](docs/screenshots/03-preprocess.png) |
+| Regression | ![Regression](docs/screenshots/04-regression.png) |
+| Classification | ![Classification](docs/screenshots/05-classification.png) |
+
+Decision tab, two branches of the deployment rule:
+
+| Community seen in training (M3 path) | Community unseen (M1 fallback) |
+|---|---|
+| ![Seen](docs/screenshots/06-decision-seen.png) | ![Unseen](docs/screenshots/07-decision-unseen.png) |
+
+A community in the training set (Olympic Garden, 90 m²) returns 4.25 million CNY
+with an 80% interval of 3.75–4.83 million. An unlisted community (Pudong, 90 m²)
+switches to M1 and returns 5.53 million with an interval of 4.18–7.31 million,
+while the mixed-effects fixed effects (5.21) and the polynomial model (5.42) are
+shown for comparison.
+
 ## Team
 
 Solo project by Wen Jialu (2451316). Process management evidence: git commit history, architecture decision records (docs/adr/), and AI-assisted workflow logs reported in the project report.
+
+## License
+
+Code, figures and documentation: Apache License 2.0 (see `LICENSE`).
+Data: mirror of a public Lianjia dataset, Apache-2.0; attribution in `NOTICE`.
