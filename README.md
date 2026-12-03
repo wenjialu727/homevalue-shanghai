@@ -4,8 +4,8 @@ Statistical Analysis & Modeling — course final project (Tongji University, Fal
 
 An interactive decision-support system for Shanghai resale housing:
 
-- **Regression** — predict a listing's asking total price and unit price (linear regression baseline, ridge / GLM extensions).
-- **Classification** — identify below-market ("high-value") listings (logistic regression baseline, LDA extension).
+- **Regression** — predict a listing's asking total price (multiple linear regression baseline, polynomial and mixed-effects extensions).
+- **Classification** — identify below-market ("high-value") listings, defined as unit price below the community median (logistic regression baseline, LDA and naive Bayes extensions).
 - **Prototype system** — Shiny web app covering EDA, preprocessing, modeling, evaluation, and an application scenario ("enter a listing's features → get estimated price and value rating").
 
 ## Repository layout
@@ -35,14 +35,15 @@ Requirements: R ≥ 4.6.
 
 ```r
 install.packages(c("shiny","shinythemes","DT","plotly","corrplot",
-                   "glmnet","MASS","pROC","tidyverse","rmarkdown"))
+                   "lme4","lmerTest","e1071","MASS","pROC","tidyverse","rmarkdown"))
 ```
 
 Reproduce the analysis:
 
 1. `code/01_preprocess.R` — clean raw data → `data/processed`
-2. `code/02_modeling.R` — regression + classification models and evaluation
-3. `shiny::runApp("app")` — launch the prototype
+2. `code/02_eda.R` — exploratory visualizations → `figures/`
+3. `code/03_modeling.R` — regression + classification models and evaluation → `results/`
+4. `shiny::runApp("app")` — launch the prototype
 
 ## Team
 

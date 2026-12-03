@@ -15,7 +15,7 @@
 
 ## 决策
 
-采用方案 1。建模与评估全部用 R（lm、glm、glmnet、MASS、pROC），原型系统用 Shiny（bslib 主题、DT 交互表格、plotly 交互图），报告用 R Markdown 生成。
+采用方案 1。建模与评估全部用 R：回归用 lm（课程 s9 线性回归）为基准，多项式回归与混合效应模型（课程 s11）为扩展；分类用逻辑回归（课程 s10 GLM）为基准，LDA（MASS）与朴素贝叶斯（e1071，衔接课程 s12 贝叶斯）为扩展；评估用 pROC（AUC/ROC）与自实现指标函数。原型系统用 Shiny（bslib 主题、DT 交互表格、plotly 交互图），报告用 R Markdown 生成。
 
 ## 理由
 
@@ -25,5 +25,5 @@
 
 ## 后果
 
-- 需补装 shiny、shinythemes、DT、plotly、corrplot；
+- 需补装 shiny、shinythemes、DT、plotly、corrplot、lmerTest；
 - Shiny 应用依赖本地运行，答辩演示使用个人电脑。

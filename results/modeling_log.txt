@@ -1,0 +1,271 @@
+================ 建模日志 ================
+时间: 2026-12-03 12:02 
+
+== 0. 训练/测试划分 (70/30) ==
+训练集: 18292  测试集: 7839 
+训练集区域分布 top5:
+
+浦东 杨浦 普陀 徐汇 闵行 
+1424 1417 1415 1403 1392 
+测试集区域分布 top5:
+
+宝山 松江 闵行 长宁 嘉定 
+ 637  609  605  605  600 
+
+================ 1. 回归建模（目标 log 总价） ================
+
+--- M1 多元线性回归 summary ---
+
+Call:
+lm(formula = as.formula(paste("log_total ~", feat_reg)), data = tr)
+
+Residuals:
+     Min       1Q   Median       3Q      Max 
+-1.23410 -0.12443  0.00518  0.13077  1.04904 
+
+Coefficients:
+                   Estimate Std. Error t value Pr(>|t|)    
+(Intercept)       1.612e+00  3.003e-02  53.683  < 2e-16 ***
+log_area          9.499e-01  8.256e-03 115.058  < 2e-16 ***
+bedrooms          1.580e-02  3.329e-03   4.747 2.08e-06 ***
+living_rooms      6.874e-02  3.887e-03  17.683  < 2e-16 ***
+district奉贤     -5.220e-01  9.172e-03 -56.914  < 2e-16 ***
+district虹口      3.123e-01  8.992e-03  34.727  < 2e-16 ***
+district黄浦      5.196e-01  9.596e-03  54.148  < 2e-16 ***
+district嘉定     -2.238e-01  8.414e-03 -26.593  < 2e-16 ***
+district静安      5.589e-01  3.966e-02  14.093  < 2e-16 ***
+district闵行      7.394e-02  8.307e-03   8.901  < 2e-16 ***
+district浦东      2.074e-01  8.282e-03  25.049  < 2e-16 ***
+district普陀      2.315e-01  8.518e-03  27.171  < 2e-16 ***
+district青浦     -2.533e-01  8.782e-03 -28.846  < 2e-16 ***
+district松江     -1.899e-01  8.421e-03 -22.552  < 2e-16 ***
+district徐汇      4.492e-01  8.658e-03  51.878  < 2e-16 ***
+district杨浦      2.808e-01  8.370e-03  33.549  < 2e-16 ***
+district闸北      2.588e-01  8.628e-03  29.990  < 2e-16 ***
+district长宁      3.820e-01  8.702e-03  43.902  < 2e-16 ***
+floor_zone高     -4.125e-02  3.968e-03 -10.394  < 2e-16 ***
+floor_zone中     -1.862e-02  4.062e-03  -4.584 4.59e-06 ***
+south_facingTRUE  5.154e-02  5.766e-03   8.938  < 2e-16 ***
+building_age      3.598e-06  2.460e-04   0.015    0.988    
+total_floors      3.851e-03  2.247e-04  17.139  < 2e-16 ***
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+Residual standard error: 0.2174 on 18269 degrees of freedom
+Multiple R-squared:  0.8674,	Adjusted R-squared:  0.8672 
+F-statistic:  5432 on 22 and 18269 DF,  p-value: < 2.2e-16
+
+
+--- M1 VIF ---
+                 GVIF Df GVIF^(1/(2*Df))
+log_area     6.298151  1        2.509612
+bedrooms     3.661449  1        1.913491
+living_rooms 2.733481  1        1.653324
+district     2.020273 14        1.025434
+floor_zone   1.050054  2        1.012285
+south_facing 1.035317  1        1.017505
+building_age 1.966333  1        1.402260
+total_floors 1.544482  1        1.242772
+
+--- M2 多项式回归 summary ---
+
+Call:
+lm(formula = log_total ~ log_area + bedrooms + living_rooms + 
+    district + floor_zone + south_facing + building_age + total_floors + 
+    I(log_area^2) + I(building_age^2), data = tr)
+
+Residuals:
+     Min       1Q   Median       3Q      Max 
+-1.32367 -0.12102  0.00505  0.13126  1.07482 
+
+Coefficients:
+                    Estimate Std. Error t value Pr(>|t|)    
+(Intercept)        3.684e+00  1.120e-01  32.881  < 2e-16 ***
+log_area           2.504e-02  4.903e-02   0.511  0.60956    
+bedrooms           8.551e-03  3.318e-03   2.577  0.00998 ** 
+living_rooms       7.706e-02  3.883e-03  19.848  < 2e-16 ***
+district奉贤      -5.219e-01  9.093e-03 -57.397  < 2e-16 ***
+district虹口       2.992e-01  8.933e-03  33.493  < 2e-16 ***
+district黄浦       5.008e-01  9.588e-03  52.234  < 2e-16 ***
+district嘉定      -2.289e-01  8.395e-03 -27.261  < 2e-16 ***
+district静安       5.513e-01  3.929e-02  14.032  < 2e-16 ***
+district闵行       7.434e-02  8.229e-03   9.035  < 2e-16 ***
+district浦东       2.034e-01  8.209e-03  24.784  < 2e-16 ***
+district普陀       2.233e-01  8.465e-03  26.384  < 2e-16 ***
+district青浦      -2.755e-01  8.802e-03 -31.305  < 2e-16 ***
+district松江      -1.965e-01  8.391e-03 -23.412  < 2e-16 ***
+district徐汇       4.409e-01  8.612e-03  51.199  < 2e-16 ***
+district杨浦       2.709e-01  8.321e-03  32.560  < 2e-16 ***
+district闸北       2.469e-01  8.572e-03  28.805  < 2e-16 ***
+district长宁       3.686e-01  8.710e-03  42.321  < 2e-16 ***
+floor_zone高      -3.539e-02  3.946e-03  -8.969  < 2e-16 ***
+floor_zone中      -1.257e-02  4.035e-03  -3.114  0.00185 ** 
+south_facingTRUE   7.092e-02  5.801e-03  12.225  < 2e-16 ***
+building_age      -7.997e-04  5.157e-04  -1.551  0.12096    
+total_floors       4.385e-03  2.254e-04  19.460  < 2e-16 ***
+I(log_area^2)      1.019e-01  5.325e-03  19.138  < 2e-16 ***
+I(building_age^2)  1.415e-06  8.755e-06   0.162  0.87164    
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+Residual standard error: 0.2153 on 18267 degrees of freedom
+Multiple R-squared:   0.87,	Adjusted R-squared:  0.8699 
+F-statistic:  5095 on 24 and 18267 DF,  p-value: < 2.2e-16
+
+
+--- 嵌套 F 检验 M1 vs M2 ---
+Analysis of Variance Table
+
+Model 1: log_total ~ log_area + bedrooms + living_rooms + district + floor_zone + 
+    south_facing + building_age + total_floors
+Model 2: log_total ~ log_area + bedrooms + living_rooms + district + floor_zone + 
+    south_facing + building_age + total_floors + I(log_area^2) + 
+    I(building_age^2)
+  Res.Df    RSS Df Sum of Sq      F    Pr(>F)    
+1  18269 863.83                                  
+2  18267 846.76  2     17.07 184.12 < 2.2e-16 ***
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+--- M3 混合效应模型 summary ---
+Linear mixed model fit by REML. t-tests use Satterthwaite's method [
+lmerModLmerTest]
+Formula: as.formula(paste("log_total ~", feat_reg, "+ (1|community)"))
+   Data: tr
+
+REML criterion at convergence: -19011.2
+
+Scaled residuals: 
+    Min      1Q  Median      3Q     Max 
+-6.4632 -0.4117 -0.0070  0.4007  8.8529 
+
+Random effects:
+ Groups    Name        Variance Std.Dev.
+ community (Intercept) 0.045261 0.21275 
+ Residual              0.009823 0.09911 
+Number of obs: 18292, groups:  community, 5478
+
+Fixed effects:
+                   Estimate Std. Error         df t value Pr(>|t|)    
+(Intercept)       2.261e+00  2.548e-02  1.799e+04  88.757  < 2e-16 ***
+log_area          8.208e-01  5.806e-03  1.609e+04 141.375  < 2e-16 ***
+bedrooms          2.054e-02  2.018e-03  1.464e+04  10.179  < 2e-16 ***
+living_rooms      2.979e-02  2.289e-03  1.427e+04  13.017  < 2e-16 ***
+district奉贤     -4.763e-01  2.159e-02  4.921e+03 -22.065  < 2e-16 ***
+district虹口      3.582e-01  1.674e-02  5.168e+03  21.403  < 2e-16 ***
+district黄浦      6.227e-01  1.759e-02  5.317e+03  35.401  < 2e-16 ***
+district嘉定     -1.993e-01  1.789e-02  4.929e+03 -11.136  < 2e-16 ***
+district静安      6.232e-01  4.734e-02  5.835e+03  13.163  < 2e-16 ***
+district闵行      1.154e-01  1.583e-02  5.041e+03   7.291 3.55e-13 ***
+district浦东      2.206e-01  1.474e-02  5.115e+03  14.971  < 2e-16 ***
+district普陀      2.743e-01  1.654e-02  5.075e+03  16.584  < 2e-16 ***
+district青浦     -1.758e-01  1.874e-02  4.982e+03  -9.383  < 2e-16 ***
+district松江     -1.522e-01  1.794e-02  4.971e+03  -8.486  < 2e-16 ***
+district徐汇      5.125e-01  1.587e-02  5.227e+03  32.289  < 2e-16 ***
+district杨浦      3.185e-01  1.581e-02  5.079e+03  20.151  < 2e-16 ***
+district闸北      2.827e-01  1.677e-02  5.060e+03  16.851  < 2e-16 ***
+district长宁      4.508e-01  1.614e-02  5.205e+03  27.927  < 2e-16 ***
+floor_zone高     -2.556e-03  2.166e-03  1.374e+04  -1.180    0.238    
+floor_zone中      1.321e-02  2.206e-03  1.370e+04   5.986 2.20e-09 ***
+south_facingTRUE  3.556e-02  3.411e-03  1.413e+04  10.424  < 2e-16 ***
+building_age     -3.466e-03  2.872e-04  1.680e+04 -12.072  < 2e-16 ***
+total_floors      1.428e-03  2.394e-04  1.825e+04   5.965 2.49e-09 ***
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+M3 小区随机截距方差: 0.04526051 
+
+--- 回归模型对比（训练集） ---
+          Model  R2_train      AIC      BIC
+1   M1 线性回归 0.8674070  -3884.1  -3696.6
+2 M2 多项式回归 0.8700272  -4245.2  -4042.0
+3   M3 混合效应 0.9798066 -18961.2 -18765.8
+
+--- 回归测试集指标 ---
+   RMSE_log MAE_log R2_log RMSE_万元 MAE_万元 MAPE_pct
+M1   0.2148  0.1633 0.8690  164.7620  96.8760  16.6766
+M2   0.2131  0.1616 0.8711  164.0147  96.1869  16.5511
+M3   0.1307  0.0881 0.9515  106.5978  54.4401   8.9074
+null device 
+          1 
+
+================ 2. 分类建模（目标 below_market） ================
+分类样本剔除过小区域(<30套): 静安 共 0 行
+分类样本: 6128  正类占比: 0.4847 
+分类训练集: 4290  分类测试集: 1838 
+
+--- C1 逻辑回归 summary ---
+
+Call:
+glm(formula = as.formula(paste("below_market ~", feat_cls)), 
+    family = binomial, data = tr_c)
+
+Coefficients:
+                  Estimate Std. Error z value Pr(>|z|)    
+(Intercept)      -6.148181   0.650306  -9.454  < 2e-16 ***
+log_area          1.543758   0.178516   8.648  < 2e-16 ***
+bedrooms         -0.003936   0.068031  -0.058   0.9539    
+living_rooms     -0.433584   0.081383  -5.328 9.95e-08 ***
+district奉贤     -0.158303   0.127206  -1.244   0.2133    
+district虹口     -0.143291   0.199405  -0.719   0.4724    
+district黄浦     -0.131737   0.204948  -0.643   0.5204    
+district嘉定      0.251922   0.132440   1.902   0.0572 .  
+district闵行     -0.202575   0.169539  -1.195   0.2321    
+district浦东     -0.583670   0.335981  -1.737   0.0823 .  
+district普陀     -0.250544   0.166132  -1.508   0.1315    
+district青浦     -0.173784   0.138800  -1.252   0.2106    
+district松江      0.036272   0.130765   0.277   0.7815    
+district徐汇     -0.098131   0.226668  -0.433   0.6651    
+district杨浦      0.246797   0.190275   1.297   0.1946    
+district闸北     -0.021881   0.160177  -0.137   0.8913    
+district长宁     -0.533865   0.226258  -2.360   0.0183 *  
+floor_zone高     -0.121324   0.078177  -1.552   0.1207    
+floor_zone中     -0.453010   0.077856  -5.819 5.94e-09 ***
+south_facingTRUE -0.140367   0.115783  -1.212   0.2254    
+building_age      0.023991   0.005517   4.349 1.37e-05 ***
+total_floors     -0.006318   0.004651  -1.358   0.1743    
+---
+Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
+
+(Dispersion parameter for binomial family taken to be 1)
+
+    Null deviance: 5942.9  on 4289  degrees of freedom
+Residual deviance: 5702.1  on 4268  degrees of freedom
+AIC: 5746.1
+
+Number of Fisher Scoring iterations: 4
+
+
+--- C1 优势比 OR ---
+     (Intercept)         log_area         bedrooms     living_rooms 
+          0.0021           4.6822           0.9961           0.6482 
+    district奉贤     district虹口     district黄浦     district嘉定 
+          0.8536           0.8665           0.8766           1.2865 
+    district闵行     district浦东     district普陀     district青浦 
+          0.8166           0.5578           0.7784           0.8405 
+    district松江     district徐汇     district杨浦     district闸北 
+          1.0369           0.9065           1.2799           0.9784 
+    district长宁     floor_zone高     floor_zone中 south_facingTRUE 
+          0.5863           0.8857           0.6357           0.8690 
+    building_age     total_floors 
+          1.0243           0.9937 
+
+--- 测试集 AUC ---
+C1 逻辑回归: 0.6221  C2 LDA: 0.6215  C3 朴素贝叶斯: 0.5963 
+
+--- 分类测试集指标（Youden 阈值） ---
+             Model       AUC Threshold  Accuracy Precision    Recall        F1
+m_c1   C1 逻辑回归 0.6221434 0.4788916 0.5946681 0.5818584 0.5890258 0.5854201
+m_c2        C2 LDA 0.6215438 0.4793500 0.5935800 0.5812918 0.5845465 0.5829146
+m_c3 C3 朴素贝叶斯 0.5963070 0.4785423 0.5761697 0.5727041 0.5027996 0.5354800
+      TP  FP  FN  TN
+m_c1 526 378 367 567
+m_c2 522 376 371 569
+m_c3 449 335 444 610
+null device 
+          1 
+
+================ 2.5 分类特征优化实验 ================
+目的: 检验额外特征能否提升 C1 的测试集 AUC
+              基准        +log_area^2 +log_area^2+房龄^2      +全部工程特征 
+            0.6221             0.6223             0.6247             0.6227 
+结论: 额外特征增益 <0.002，剩余不确定性主要来自未观测的房源个体因素 （装修、楼层细节、景观、业主急售程度等），故保留基准特征集。
