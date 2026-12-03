@@ -7,7 +7,12 @@
 
 set.seed(20261203)
 
-root <- "C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策"
+.args <- commandArgs(trailingOnly = FALSE)
+.script <- sub("^--file=", "", grep("^--file=", .args, value = TRUE))
+.code_dir <- if (length(.script)) dirname(.script) else "code"
+source(file.path(.code_dir, "00_paths.R"))
+root <- project_root()
+
 d <- read.csv(file.path(root, "data", "processed", "housing_clean.csv"),
               fileEncoding = "UTF-8", stringsAsFactors = FALSE)
 
@@ -121,9 +126,12 @@ dev.off()
 comm_n <- d %>% count(community) %>% arrange(desc(n))
 p9 <- ggplot(comm_n, aes(n)) +
   geom_histogram(bins = 60, fill = "#8E7BB0", alpha = 0.85, colour = "white") +
-  geom_vline(xintercept = 15, colour = "#B5564A", linetype = 2) +
-  annotate("text", x = 60, y = Inf, vjust = 1.6, colour = "#B5564A",
-           label = "阈值：小区挂牌量 ≥ 15") +
+  geom_vline(xintercept = 5, colour = "#B5564A", linetype = 1) +
+  geom_vline(xintercept = 15, colour = "#7A9E6D", linetype = 2) +
+  annotate("text", x = 34, y = Inf, vjust = 1.6, colour = "#B5564A",
+           label = "主口径：小区挂牌量 ≥ 5 套") +
+  annotate("text", x = 34, y = Inf, vjust = 3.6, colour = "#7A9E6D",
+           label = "敏感性分析：≥ 15 套") +
   labs(title = "小区挂牌量分布", x = "小区内房源数", y = "小区个数") + thm
 ggsave(file.path(figdir, "09_community_listing_count.png"), p9, width = 7, height = 4.2, dpi = 150)
 
@@ -135,17 +143,21 @@ p10 <- ggplot(comm_med, aes(med)) +
   labs(title = "小区单价中位数分布", x = "小区单价中位数（元/㎡）", y = "小区个数") + thm
 ggsave(file.path(figdir, "10_community_median_dist.png"), p10, width = 7, height = 4.2, dpi = 150)
 
-# ---------- 分类标签校准（ADR-0004） ----------
-comm_ok <- comm_n %>% filter(n >= 15) %>% pull(community)
-d_cls <- d %>% filter(community %in% comm_ok) %>%
-  group_by(community) %>%
-  mutate(below_market = ifelse(unit_price < median(unit_price), 1L, 0L)) %>%
-  ungroup()
-cat("分类口径校准（阈值=15）:\n")
-cat("  参与小区数:", length(comm_ok), "/", length(unique(d$community)), "\n")
-cat("  参与样本:", nrow(d_cls), "/", nrow(d), "(", round(100*nrow(d_cls)/nrow(d), 1), "% )\n")
-cat("  正类(高性价比)占比:", round(mean(d_cls$below_market), 4), "\n")
-cat("  正类样本数:", sum(d_cls$below_market), "\n")
+# ---------- 分类标签校准（ADR-0004，主口径 ≥5，敏感性 ≥15） ----------
+calibrate <- function(k) {
+  comm_ok <- comm_n %>% filter(n >= k) %>% pull(community)
+  d_cls <- d %>% filter(community %in% comm_ok) %>%
+    group_by(community) %>%
+    mutate(below_market = ifelse(unit_price < median(unit_price), 1L, 0L)) %>%
+    ungroup()
+  cat(sprintf("分类口径校准（阈值=%d）:\n", k))
+  cat("  参与小区数:", length(comm_ok), "/", length(unique(d$community)), "\n")
+  cat("  参与样本:", nrow(d_cls), "/", nrow(d), "(", round(100 * nrow(d_cls) / nrow(d), 1), "% )\n")
+  cat("  正类(高性价比)占比:", round(mean(d_cls$below_market), 4), "\n")
+  cat("  正类样本数:", sum(d_cls$below_market), "\n")
+}
+calibrate(5)
+calibrate(15)
 
 sink()
 cat("EDA_DONE\n")

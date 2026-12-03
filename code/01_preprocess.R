@@ -8,7 +8,12 @@
 
 set.seed(20261203)
 
-root   <- "C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策"
+.args <- commandArgs(trailingOnly = FALSE)
+.script <- sub("^--file=", "", grep("^--file=", .args, value = TRUE))
+.code_dir <- if (length(.script)) dirname(.script) else "code"
+source(file.path(.code_dir, "00_paths.R"))
+root <- project_root()
+
 raw    <- file.path(root, "data", "raw", "sh.csv")
 outcsv <- file.path(root, "data", "processed", "housing_clean.csv")
 logf   <- file.path(root, "data", "processed", "preprocess_log.txt")

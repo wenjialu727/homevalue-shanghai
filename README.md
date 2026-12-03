@@ -34,11 +34,11 @@ Lianjia second-hand housing listings in Shanghai: 28,201 records × 9 fields.
 Requirements: R ≥ 4.6.
 
 ```r
-install.packages(c("shiny","shinythemes","DT","plotly","corrplot",
-                   "lme4","lmerTest","e1071","MASS","pROC","tidyverse","rmarkdown"))
+install.packages(c("tidyverse","car","corrplot","lme4","lmerTest","e1071","MASS","pROC",
+                   "shiny","bslib","bsicons","DT","plotly","rmarkdown"))
 ```
 
-Reproduce the analysis:
+Reproduce the analysis (scripts locate the project root from their own path, so the repository can be cloned anywhere):
 
 1. `code/01_preprocess.R` — clean raw data → `data/processed`
 2. `code/02_eda.R` — exploratory visualizations → `figures/`

@@ -27,8 +27,27 @@ metrics_cls <- read.csv(file.path("..", "results", "metrics_cls.csv"))
 comm_med    <- read.csv(file.path("..", "results", "community_medians.csv"))
 
 cls_districts <- mods$c1$xlevels$district
-d_sample <- d %>% slice_sample(n = 3000)
 c1_thr   <- mods$c1_threshold
+
+# 可选小区：仅保留挂牌量 >= 5 套的小区（基准中位数才具参考性），按挂牌量降序
+comm_stat <- d %>%
+  group_by(community) %>%
+  summarise(n_comm = n(), med_unit = median(unit_price), .groups = "drop") %>%
+  arrange(desc(n_comm))
+comm_opt <- comm_stat %>% filter(n_comm >= 5)
+comm_choices <- setNames(
+  c(comm_opt$community, "__other__"),
+  c(sprintf("%s（%d 套）", comm_opt$community, comm_opt$n_comm), "不在列表中（仅按区域估算）")
+)
+comm_median <- setNames(comm_stat$med_unit, comm_stat$community)
+district_median <- d %>%
+  group_by(district) %>%
+  summarise(m = median(unit_price), n = n(), .groups = "drop")
+
+# 混合模型残差标准差与小区层标准差（对数尺度），用于近似预测区间
+vc_m3    <- lme4::VarCorr(mods$m3)
+m3_sigma <- as.numeric(attr(vc_m3, "sc"))
+m3_tau   <- as.numeric(vc_m3$community)
 
 # ---------- 主题 ----------
 app_theme <- bs_theme(
@@ -105,7 +124,7 @@ ui <- page_navbar(
 - **建筑时间缺失 6,216 条**：先以同小区中位数填补（同一小区建筑年代一致），再以区域中位数、全局中位数兜底；
 - **面积 / 总价异常值**：1% 与 99% 分位缩尾，分别修正 524 / 458 条，消除 1,832㎡ 等极端挂牌对模型的影响；
 - **楼层字段**：解析「低区/6层」与「地上N层」两种格式，缺失降至 0；
-- **单价一致性**：全部 28,201 条单价与总价/面积完全一致（偏差均 <2%），按总价/面积重算保证口径统一。
+- **单价字段**：单价即「总价/面积」的取整派生值，28,201 条偏差恒为 0；这属字段恒等关系，不是独立信息，因此建模只使用总价，避免同一信息重复进入模型。
       ")
     )
   ),
@@ -135,9 +154,11 @@ ui <- page_navbar(
     card(
       card_header("模型方案"),
       markdown("
-分类目标（ADR-0004）：房源单价是否**低于同小区中位数单价**（即「高性价比」）。仅保留小区内挂牌量 ≥ 15 套的样本以保证基准稳定，共 6,128 套，正类占比 48.5%。
+分类目标（ADR-0004，阈值已于 2026-12-03 修订）：房源单价是否**低于同小区中位数单价**（即「高性价比」）。保留挂牌量 ≥5 套的小区，共 **17,433 套、1,738 个小区**，正类占比 46.8%。静安因挂牌分散在零星小小区，无可用样本，未进入分类集。
 
-以 **C1 逻辑回归**（课程 s10）为基准，扩展 **C2 LDA**（判别分析）与 **C3 朴素贝叶斯**（衔接课程 s12）。70/30 划分训练/测试集，阈值为各自 ROC 的 Youden 最优点。
+以 **C1 逻辑回归**（课程 s10）为基准，扩展 **C2 LDA**（判别分析）与 **C3 朴素贝叶斯**（衔接课程 s12）。70/30 划分，阈值在**训练集**上取 Youden 最优点，测试集只用于评估。
+
+覆盖限制：分类样本中郊区六区占 48.8%，中心城区样本偏少，评级对郊区大盘更可靠；C1 的 Brier 为 0.2382，对照「直接猜基准率」0.2488，相对改进 4.3%，说明可观测特征对小区内价格离散的解释力有限。
       ")
     ),
     card(card_header("ROC 曲线（测试集）"),
@@ -147,7 +168,7 @@ ui <- page_navbar(
     card(
       card_header("特征工程优化结论"),
       markdown("
-尝试加入 log(面积)²、房龄²、卧室密度、小区挂牌量等工程特征后，测试集 AUC 提升不足 0.002（0.6221 → 0.6247），说明剩余不确定性主要来自未观测的房源个体因素（装修品质、楼层细节、景观、业主急售程度等）。这正是统计模型的诚实边界：**可观测特征只能解释有限的价格离散**。
+尝试加入 log(面积)²、房龄²、卧室密度、小区挂牌量等工程特征后，测试集 AUC 最高只从 0.6234 升到 0.6244（+0.0010），说明剩余不确定性主要来自未观测的房源个体因素（装修品质、楼层细节、景观、业主急售程度等）。这正是统计模型的诚实边界：**可观测特征只能解释有限的价格离散**。若把目标换成「总价 ≥500 万」这类与面积强相关的档位，AUC 可达 0.9685——模型本身不缺区分力，弱的是「性价比」这个标签的信息含量。
       ")
     )
   ),
@@ -155,7 +176,14 @@ ui <- page_navbar(
   nav_panel("置业决策",
     layout_sidebar(
       sidebar(
-        selectInput("app_district", "区域", choices = cls_districts),
+        selectizeInput("app_community", "选择小区（可输入名称搜索）",
+                       choices = comm_choices, selected = comm_opt$community[1],
+                       options = list(placeholder = "输入小区名，如「中远两湾城」",
+                                      maxOptions = 2000)),
+        conditionalPanel(
+          condition = "input.app_community == '__other__'",
+          selectInput("app_district", "区域（仅未指定小区时生效）", choices = levels(d$district))
+        ),
         numericInput("app_area", "建筑面积（㎡）", value = 90, min = 30, max = 350, step = 1),
         numericInput("app_bed", "卧室数", value = 2, min = 0, max = 8, step = 1),
         numericInput("app_liv", "客厅数", value = 1, min = 0, max = 4, step = 1),
@@ -169,13 +197,15 @@ ui <- page_navbar(
       ),
       card(card_header("估价结果（万元）"),
            uiOutput("app_value_boxes")),
-      card(card_header("高性价比评级"),
+      card(card_header("性价比评级"),
            uiOutput("app_rating")),
       card(card_header("模型解读"),
            markdown("
-- 估价采用 **M3 混合效应模型**（测试集 MAPE 8.9%），同时给出 M1/M2 作对照；对未指定小区的房源，预测使用总体平均截距，区间为 ±1 倍残差标准差（对数尺度）。
-- 评级采用 **C1 逻辑回归**：输出「低于本小区行情」的概率，超过 Youden 阈值即判为高性价比。
-- 注意：估价基于 2017 年挂牌数据，仅作方法演示，不构成任何置业建议。
+- 选定小区后，估价采用 **M3 混合效应模型**：小区随机截距生效，相当于把该小区的挂牌水平作为先验，测试集 MAPE 8.9%。
+- 选择「不在列表中」时，M3 只能使用总体平均截距，精度退化为约 ±80 万元（M1 水平），页面会单独标注。
+- 评级采用 **C1 逻辑回归**：以该小区中位挂牌单价为基准，输出「低于本小区行情」的概率与折价率。
+- 80% 预测区间按残差方差解析计算，条件于所选小区；不代表成交价，也不构成置业建议。
+- 数据为 2017 年挂牌价，与当前市场存在时间差，仅作方法演示。
       "))
     )
   )
@@ -269,56 +299,119 @@ server <- function(input, output, session) {
 
   # ---- 置业决策 ----
   app_result <- eventReactive(input$app_go, {
-    nd <- data.frame(
-      community     = "新输入房源",
+    req(input$app_area, input$app_bed, input$app_liv, input$app_age, input$app_floors)
+    validate(need(input$app_area >= 20 && input$app_age >= 0,
+                  "请输入合理的建筑面积（≥20㎡）与房龄"))
+
+    is_other <- identical(input$app_community, "__other__")
+    if (!is_other) {
+      district_val <- as.character(d$district[match(input$app_community, d$community)])
+      comm_val     <- input$app_community
+      bench        <- unname(comm_median[input$app_community])
+      bench_n      <- comm_stat$n_comm[match(input$app_community, comm_stat$community)]
+      bench_label  <- "该小区中位挂牌单价"
+    } else {
+      district_val <- input$app_district
+      comm_val     <- "新输入房源"
+      dm           <- district_median %>% filter(district == district_val)
+      bench        <- dm$m; bench_n <- dm$n
+      bench_label  <- "该区域中位挂牌单价"
+    }
+
+    base <- data.frame(
+      community     = comm_val,
       log_area      = log(input$app_area),
       bedrooms      = input$app_bed,
       living_rooms  = input$app_liv,
-      district      = factor(input$app_district, levels = cls_districts),
       floor_zone    = factor(input$app_zone, levels = c("低", "中", "高")),
       south_facing  = as.logical(input$app_south),
       building_age  = input$app_age,
-      total_floors  = input$app_floors
+      total_floors  = input$app_floors,
+      stringsAsFactors = FALSE
     )
-    p_m1 <- exp(predict(mods$m1, newdata = nd))
-    p_m2 <- exp(predict(mods$m2, newdata = nd))
-    p_m3 <- exp(predict(mods$m3, newdata = nd, allow.new.levels = TRUE))
-    prob <- as.numeric(predict(mods$c1, newdata = nd, type = "response"))
-    list(m1 = p_m1, m2 = p_m2, m3 = p_m3, prob = prob,
-         unit = p_m3 * 10000 / input$app_area)
+    nd_reg <- base
+    nd_reg$district <- factor(district_val, levels = mods$district_levels)
+
+    # 分类模型只见过有足够样本的区域（静安缺席），需单独判断
+    cls_ok <- district_val %in% mods$c1$xlevels$district
+    nd_cls <- base
+    if (cls_ok) nd_cls$district <- factor(district_val, levels = mods$c1$xlevels$district)
+
+    fit_m1 <- predict(mods$m1, newdata = nd_reg, interval = "prediction", level = 0.8)
+    fit_m2 <- predict(mods$m2, newdata = nd_reg, interval = "prediction", level = 0.8)
+    p_m3   <- as.numeric(exp(predict(mods$m3, newdata = nd_reg, allow.new.levels = TRUE)))
+
+    # M3 的 80% 预测区间：已知小区仅含残差方差；未知小区另加小区层方差
+    sd_pred <- if (is_other) sqrt(m3_sigma^2 + m3_tau) else m3_sigma
+    z80     <- qnorm(0.9)
+    pi_m3   <- p_m3 * exp(c(-1, 1) * z80 * sd_pred)
+
+    prob <- if (cls_ok) as.numeric(predict(mods$c1, newdata = nd_cls, type = "response")) else NA_real_
+
+    unit_pred <- p_m3 * 10000 / input$app_area
+    list(m1 = as.numeric(exp(fit_m1[1, "fit"])),
+         m1_lo = as.numeric(exp(fit_m1[1, "lwr"])), m1_hi = as.numeric(exp(fit_m1[1, "upr"])),
+         m2 = as.numeric(exp(fit_m2[1, "fit"])),
+         m3 = p_m3, m3_lo = pi_m3[1], m3_hi = pi_m3[2],
+         prob = prob, cls_ok = cls_ok,
+         unit = unit_pred, bench = bench, bench_n = bench_n,
+         bench_label = bench_label, is_other = is_other,
+         district = district_val, community = comm_val,
+         discount = (bench - unit_pred) / bench)
   }, ignoreNULL = TRUE)
 
   output$app_value_boxes <- renderUI({
     res <- app_result()
+    tag <- if (res$is_other) "未指定小区，M3 退化为固定效应" else sprintf("小区随机截距生效 · %s", res$community)
     layout_columns(
-      value_box("M3 混合效应（推荐）", paste0(round(res$m3), " 万元"),
-                paste0("约 ", format(round(res$unit), big.mark = ","), " 元/㎡"),
+      value_box("M3 混合效应（推荐）",
+                paste0(round(res$m3), " 万元"),
+                paste0("80% 区间 ", round(res$m3_lo), "–", round(res$m3_hi), " 万"),
                 showcase = bsicons::bs_icon("graph-up-arrow"), theme = "primary"),
-      value_box("M1 线性回归", paste0(round(res$m1), " 万元"), "课程基准模型",
-                showcase = bsicons::bs_icon("graph-up")),
-      value_box("M2 多项式回归", paste0(round(res$m2), " 万元"), "课程扩展模型",
-                showcase = bsicons::bs_icon("graph-up-arrow"), theme = "info")
+      value_box("单位单价", paste0(format(round(res$unit), big.mark = ","), " 元/㎡"),
+                tag, showcase = bsicons::bs_icon("currency-yen")),
+      value_box("M1 / M2 对照",
+                paste0(round(res$m1), " / ", round(res$m2), " 万元"),
+                "课程基准 / 扩展模型", showcase = bsicons::bs_icon("bar-chart"))
     )
   })
 
   output$app_rating <- renderUI({
     res <- app_result()
+    if (!res$cls_ok) {
+      return(card_body(
+        value_box("该区域暂无性价比评级",
+                  "分类样本未覆盖此处",
+                  "静安等区域的挂牌分散在极小小区，未进入分类训练集，只提供回归估价",
+                  showcase = bsicons::bs_icon("info-circle"), theme = "secondary"),
+        p(sprintf("%s：%s 元/㎡（%d 套样本）", res$bench_label,
+                  format(round(res$bench), big.mark = ","), res$bench_n))
+      ))
+    }
     is_high <- res$prob >= c1_thr
+    disc_txt <- if (res$discount >= 0) {
+      sprintf("低于基准 %.1f%%", res$discount * 100)
+    } else {
+      sprintf("高于基准 %.1f%%", -res$discount * 100)
+    }
     card_body(
       layout_columns(
         value_box(
           ifelse(is_high, "高性价比", "市场价水平"),
-          sprintf("低于本小区行情概率 %.1f%%", res$prob * 100),
-          ifelse(is_high,
-                 "超过 Youden 阈值，建议关注该房源",
-                 "未超过 Youden 阈值，按市场价判断"),
+          disc_txt,
+          sprintf("C1 判定概率 %.1f%%（阈值 %.3f）", res$prob * 100, c1_thr),
           showcase = bsicons::bs_icon(ifelse(is_high, "check2-circle", "dash-circle")),
-          theme_color = ifelse(is_high, "success", "warning")
+          theme = ifelse(is_high, "success", "warning")
         ),
-        value_box("判定阈值", sprintf("%.3f", c1_thr),
-                  "C1 逻辑回归 Youden 最优点",
-                  showcase = bsicons::bs_icon("sliders"))
-      )
+        value_box(res$bench_label,
+                  paste0(format(round(res$bench), big.mark = ","), " 元/㎡"),
+                  sprintf("%d 套挂牌的中位数，作为本房源比较基准", res$bench_n),
+                  showcase = bsicons::bs_icon("rulers"))
+      ),
+      p(class = "text-muted small",
+        "折价率由 M3 预测单价与该小区基准价直接比较得到；判定概率来自 C1 逻辑回归（特征层面），两者口径不同，仅作交叉参考。"),
+      if (res$is_other) p(class = "text-warning small",
+        "未指定小区：基准已改用区域中位数，C1 的「同小区」假设不成立，此处评级仅供参考，建议选择具体小区后重算。")
     )
   })
 }

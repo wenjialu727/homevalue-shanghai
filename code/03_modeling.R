@@ -6,7 +6,7 @@
 #   M1 多元线性回归 (课程 s9, 基准)
 #   M2 多项式回归   (课程 s11)
 #   M3 混合效应模型 (课程 s11, 小区随机截距)
-# 分类（目标 below_market, ADR-0004）:
+# 分类（目标 below_market, ADR-0004；阈值 2026-12-03 修订为 >=5 套，见 ADR-0004 修订记录）:
 #   C1 逻辑回归   (课程 s10, 基准)
 #   C2 LDA 判别   (MASS, 扩展)
 #   C3 朴素贝叶斯 (e1071, 衔接课程 s12, 扩展)
@@ -17,7 +17,12 @@
 # ============================================================
 
 set.seed(20261203)
-root <- "C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策"
+.args <- commandArgs(trailingOnly = FALSE)
+.script <- sub("^--file=", "", grep("^--file=", .args, value = TRUE))
+.code_dir <- if (length(.script)) dirname(.script) else "code"
+source(file.path(.code_dir, "00_paths.R"))
+root <- project_root()
+
 resdir <- file.path(root, "results"); dir.create(resdir, showWarnings = FALSE)
 figdir <- file.path(root, "figures")
 
@@ -116,7 +121,6 @@ reg_test_df <- data.frame(Model = factor(rownames(reg_test),
 p12 <- ggplot(reg_test_df, aes(Model, RMSE_orig, fill = Model)) +
   geom_col(width = 0.55, show.legend = FALSE) +
   geom_text(aes(label = sprintf("%.1f", RMSE_orig)), vjust = -0.5, size = 4) +
-  geom_point(aes(y = MAE_orig * 0 + 0), colour = NA) +
   labs(title = "回归模型测试集 RMSE（万元，越低越好）",
        y = "RMSE（万元）") +
   theme_bw(base_size = 12) + theme(plot.title = element_text(hjust = 0.5))
@@ -146,22 +150,42 @@ write.csv(coef_reg, file.path(resdir, "coef_reg_m1.csv"), row.names = FALSE)
 
 # ---------------- 2. 分类建模 ----------------
 cat("\n================ 2. 分类建模（目标 below_market） ================\n")
+cat("口径: ADR-0004（同小区中位数基准），阈值于 2026-12-03 修订为挂牌量 >= 5 套\n")
+cat("原因: 15 套口径仅覆盖 23.5% 样本，浦东 67 行、静安 0 行，区域代表性不足；\n")
+cat("      5 套口径覆盖 66.7% 样本，测试集 AUC 与 15 套口径持平（0.6234 vs 0.6236）。\n")
 
-comm_n <- d %>% count(community) %>% filter(n >= 15) %>% pull(community)
+comm_n <- d %>% count(community) %>% filter(n >= 5) %>% pull(community)
 d_cls <- d %>% filter(community %in% comm_n) %>%
   group_by(community) %>%
   mutate(below_market = ifelse(unit_price < median(unit_price), 1L, 0L)) %>%
   ungroup()
-# LDA 要求每个预测变量组内方差非零：剔除分类样本中样本过小的区域
-small_cls_dist <- names(which(table(d_cls$district) < 30))
+
+cat("\n--- 分类样本覆盖 ---\n")
+cat("小区数:", length(comm_n), " 样本:", nrow(d_cls),
+    " 占全样本:", round(100 * nrow(d_cls) / nrow(d), 1), "%\n")
+cat("各小区样本量分位数:\n")
+print(round(quantile(count(d_cls, community)$n, c(0, .25, .5, .75, 1)), 1))
+cat("区域分布:\n"); print(table(d_cls$district))
+cat("郊区六区占比:", round(100 * sum(table(d_cls$district)[c("松江", "嘉定", "奉贤", "宝山", "青浦", "闵行")]) /
+                            nrow(d_cls), 1), "%\n")
+
+# 静安等区域在小样本小区中挂牌量不足，会整体缺席；须显式记录而不是静默丢弃
+absent_dist <- setdiff(levels(d$district), unique(as.character(d_cls$district)))
+if (length(absent_dist)) cat("缺失区域(无可用小区):", paste(absent_dist, collapse = ", "), "\n")
+
+# LDA 要求各预测变量组内方差非零：剔除分类样本中样本过小的区域（只剔有样本但不足 30 的）
+cnt_dist <- table(d_cls$district)
+small_cls_dist <- names(which(cnt_dist > 0 & cnt_dist < 30))
 if (length(small_cls_dist) > 0) {
   cat("分类样本剔除过小区域(<30套):", paste(small_cls_dist, collapse = ", "),
       "共", sum(d_cls$district %in% small_cls_dist), "行\n")
   d_cls <- d_cls[!(d_cls$district %in% small_cls_dist), ]
-  d_cls$district <- droplevels(d_cls$district)
 }
+d_cls$district <- droplevels(d_cls$district)
 cat("分类样本:", nrow(d_cls), " 正类占比:", round(mean(d_cls$below_market), 4), "\n")
 
+# 分类划分单独固定随机种子，保证与 2.1 节的 >=15 套口径在同一随机序列下可比
+set.seed(20261203)
 idx_cls <- sample(seq_len(nrow(d_cls)), size = round(0.7 * nrow(d_cls)))
 tr_c <- d_cls[idx_cls, ]; te_c <- d_cls[-idx_cls, ]
 tr_c$below_market <- factor(tr_c$below_market, levels = c("0", "1"))
@@ -184,9 +208,12 @@ c2 <- lda(as.formula(paste("below_market ~", feat_cls)), data = tr_c)
 # C3 朴素贝叶斯
 c3 <- naiveBayes(as.formula(paste("below_market ~", feat_cls)), data = tr_c)
 
-# 测试集预测概率
+# 训练集与测试集预测概率
+p1_tr <- predict(c1, newdata = tr_c, type = "response")
 p1 <- predict(c1, newdata = te_c, type = "response")
+p2_tr <- predict(c2, newdata = tr_c)$posterior[, "1"]
 p2 <- predict(c2, newdata = te_c)$posterior[, "1"]
+p3_tr <- predict(c3, newdata = tr_c, type = "raw")[, "1"]
 p3 <- predict(c3, newdata = te_c, type = "raw")[, "1"]
 
 # AUC
@@ -199,10 +226,17 @@ cat("C1 逻辑回归:", round(aucs[1], 4),
     " C2 LDA:", round(aucs[2], 4),
     " C3 朴素贝叶斯:", round(aucs[3], 4), "\n")
 
-# 混淆矩阵与指标（各自 Youden 阈值）
-calc_metrics <- function(actual, prob) {
-  r <- roc(actual, prob, levels = c("0", "1"), direction = "<")
-  thr <- coords(r, "best", best.method = "youden")$threshold
+# 阈值：在训练集上取 Youden 最优点，测试集只用于评估（修正原测试集调参问题）
+thr_c1 <- as.numeric(coords(roc(tr_c$below_market, p1_tr, levels = c("0", "1"),
+                                direction = "<"), "best", best.method = "youden")$threshold)
+thr_c2 <- as.numeric(coords(roc(tr_c$below_market, p2_tr, levels = c("0", "1"),
+                                direction = "<"), "best", best.method = "youden")$threshold)
+thr_c3 <- as.numeric(coords(roc(tr_c$below_market, p3_tr, levels = c("0", "1"),
+                                direction = "<"), "best", best.method = "youden")$threshold)
+cat("\n训练集 Youden 阈值: C1", round(thr_c1, 4), " C2", round(thr_c2, 4),
+    " C3", round(thr_c3, 4), "\n")
+
+calc_metrics <- function(actual, prob, thr) {
   pred <- factor(ifelse(prob >= thr, "1", "0"), levels = c("0", "1"))
   cm <- table(pred, actual)
   tp <- cm["1", "1"]; fp <- cm["1", "0"]; fn <- cm["0", "1"]; tn <- cm["0", "0"]
@@ -213,13 +247,44 @@ calc_metrics <- function(actual, prob) {
     F1 = 2 * tp / (2 * tp + fp + fn),
     TP = tp, FP = fp, FN = fn, TN = tn)
 }
-m_c1 <- calc_metrics(te_c$below_market, p1)
-m_c2 <- calc_metrics(te_c$below_market, p2)
-m_c3 <- calc_metrics(te_c$below_market, p3)
+m_c1 <- calc_metrics(te_c$below_market, p1, thr_c1)
+m_c2 <- calc_metrics(te_c$below_market, p2, thr_c2)
+m_c3 <- calc_metrics(te_c$below_market, p3, thr_c3)
+
+# Brier 分数与常数基准率对照：衡量概率预测是否优于"直接猜基准率"
+brier <- function(actual, prob) mean((prob - as.numeric(as.character(actual)))^2)
+base_rate <- mean(as.numeric(as.character(tr_c$below_market)))
+br_c1 <- brier(te_c$below_market, p1)
+br_base <- brier(te_c$below_market, rep(base_rate, nrow(te_c)))
+cat("\nBrier C1:", round(br_c1, 4), " 常数基准率:", round(br_base, 4),
+    " 相对改进:", round(100 * (1 - br_c1 / br_base), 1), "%\n")
+
 cls_test <- data.frame(Model = c("C1 逻辑回归", "C2 LDA", "C3 朴素贝叶斯"),
                        AUC = aucs,
-                       rbind(m_c1, m_c2, m_c3))
-cat("\n--- 分类测试集指标（Youden 阈值） ---\n"); print(cls_test)
+                       rbind(m_c1, m_c2, m_c3),
+                       Brier = c(br_c1, brier(te_c$below_market, p2), brier(te_c$below_market, p3)))
+cat("\n--- 分类测试集指标（训练集 Youden 阈值） ---\n"); print(cls_test)
+
+# ---------------- 2.1 口径敏感性：>=15 套 ----------------
+cat("\n================ 2.1 口径敏感性分析（>=15 套） ================\n")
+comm_n15 <- d %>% count(community) %>% filter(n >= 15) %>% pull(community)
+d15 <- d %>% filter(community %in% comm_n15) %>%
+  group_by(community) %>%
+  mutate(below_market = ifelse(unit_price < median(unit_price), 1L, 0L)) %>%
+  ungroup()
+d15 <- d15[!(d15$district %in% names(which(table(d15$district) > 0 &
+                                             table(d15$district) < 30))), ]
+d15$district <- droplevels(d15$district)
+d15$below_market <- factor(d15$below_market, levels = c("0", "1"))
+set.seed(20261203); idx15 <- sample(seq_len(nrow(d15)), round(0.7 * nrow(d15)))
+tr15 <- d15[idx15, ]; te15 <- d15[-idx15, ]
+c1_15 <- glm(as.formula(paste("below_market ~", feat_cls)), data = tr15, family = binomial)
+auc_15 <- as.numeric(auc(te15$below_market,
+                         predict(c1_15, newdata = te15, type = "response"),
+                         levels = c("0", "1"), direction = "<"))
+cat(">=15 套口径: 样本", nrow(d15), " 小区", length(comm_n15),
+    " C1 测试集 AUC", round(auc_15, 4), "\n")
+cat("结论: 两口径 AUC 持平，说明放宽阈值不损失精度，主要收益是区域代表性。\n")
 
 # ROC 曲线图
 png(file.path(figdir, "14_roc.png"), width = 900, height = 700, res = 140)
@@ -272,7 +337,9 @@ auc_opt <- c(
   `+全部工程特征` = as.numeric(auc(te_opt$below_market,
     predict(opt_f3, newdata = te_opt, type = "response"), levels = c("0", "1"), direction = "<")))
 print(round(auc_opt, 4))
-cat("结论: 额外特征增益 <0.002，剩余不确定性主要来自未观测的房源个体因素",
+gain <- max(auc_opt) - auc_opt[1]
+cat(sprintf("结论: 额外特征最大增益 %.4f，", gain),
+    "剩余不确定性主要来自未观测的房源个体因素",
     "（装修、楼层细节、景观、业主急售程度等），故保留基准特征集。\n")
 
 # 分类系数 OR 表落盘
@@ -296,7 +363,11 @@ saveRDS(list(
   feature_formula = feat_reg,
   district_levels = levels(d$district),
   floor_zone_levels = levels(d$floor_zone),
-  c1_threshold = m_c1["Threshold"],
+  c1_threshold = thr_c1,
+  cls_thresholds = c(C1 = thr_c1, C2 = thr_c2, C3 = thr_c3),
+  brier_c1 = br_c1, brier_base = br_base,
+  cls_n = nrow(d_cls), cls_n_comm = length(comm_n),
+  auc_sensitivity_15 = auc_15,
   seed = 20261203,
   n_train = nrow(tr), n_test = nrow(te),
   n_cls_train = nrow(tr_c), n_cls_test = nrow(te_c)
