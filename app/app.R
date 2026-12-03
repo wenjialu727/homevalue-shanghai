@@ -9,22 +9,50 @@ suppressPackageStartupMessages({
   library(ggplot2); library(dplyr)
 })
 
-# 注意: bslib 0.12.0 的 sidebar() 不填充 open 默认值会导致
-# "argument is of length zero" 渲染错误，两处 sidebar 均显式传 open 参数规避。
+# 注意: bslib 0.12.0 下 page_navbar 默认 fillable = TRUE，会把同一页签内的多个
+# card 压缩到等高、图片被裁成窄条；layout_sidebar 的折叠按钮也会被拉成整块图标。
+# 因此全站改为文档流布局（fillable = FALSE），页签内用纯 card + layout_columns。
 
 # ---------- 全局数据加载 ----------
 d <- read.csv(file.path("..", "data", "processed", "housing_clean.csv"),
               fileEncoding = "UTF-8", stringsAsFactors = FALSE)
 d$district   <- factor(d$district)
-d$floor_zone <- factor(d$floor_zone)
+d$floor_zone <- factor(d$floor_zone, levels = c("低", "中", "高"))
 d$log_area   <- log(d$area)
+
+# 变量显示名（数字可视化页坐标轴用）
+var_label <- c(unit_price = "挂牌单价（元/㎡）",
+               total_price_w = "挂牌总价（万元）",
+               area = "建筑面积（㎡）",
+               building_age = "房龄（年）")
 
 mods        <- readRDS(file.path("..", "results", "models.rds"))
 coef_reg    <- read.csv(file.path("..", "results", "coef_reg_m1.csv"))
 coef_cls    <- read.csv(file.path("..", "results", "coef_cls_c1.csv"))
 metrics_reg <- read.csv(file.path("..", "results", "metrics_reg.csv"))
+if (names(metrics_reg)[1] != "Model") names(metrics_reg)[1] <- "Model"
 metrics_cls <- read.csv(file.path("..", "results", "metrics_cls.csv"))
 comm_med    <- read.csv(file.path("..", "results", "community_medians.csv"))
+
+# 稳健性验证结果（由 code/04_validation.R 产出，缺失时页面降级为不显示）
+cv_reg <- if (file.exists(file.path("..", "results", "cv_regression.csv")))
+  read.csv(file.path("..", "results", "cv_regression.csv")) else NULL
+cv_cls <- if (file.exists(file.path("..", "results", "cv_classification.csv")))
+  read.csv(file.path("..", "results", "cv_classification.csv")) else NULL
+
+# 系数表格式化：保留 3 位有效数字，p 值用科学计数（避免整列显示 0）
+fmt_coef <- function(df) {
+  num_cols <- names(df)[vapply(df, is.numeric, logical(1))]
+  num_cols <- setdiff(num_cols, "p值")
+  df <- df %>% mutate(across(all_of(num_cols), ~ signif(.x, 3)))
+  if ("p值" %in% names(df)) {
+    p <- df$p值
+    df$p值 <- ifelse(is.na(p), NA_character_,
+                     ifelse(p < 1e-15, "<1e-15",
+                            formatC(p, format = "g", digits = 3)))
+  }
+  df
+}
 
 cls_districts <- mods$c1$xlevels$district
 c1_thr   <- mods$c1_threshold
@@ -68,6 +96,12 @@ ui <- page_navbar(
   title = "上海二手房置业决策系统",
   theme = app_theme,
   window_title = "上海二手房置业决策系统",
+  fillable = FALSE,
+  header = tags$style(HTML(
+    "/* DT 的 htmlwidget 在 html-fill-container 里会被 flex-basis:400px 撑成固定高度，
+       短表下方会留大片空白；这里改成随内容自适应 */
+     .datatables.html-widget { height: auto !important; flex: 0 0 auto !important; }
+     .datatables.html-widget .dataTables_wrapper { height: auto !important; }")),
 
   nav_panel("项目概览",
     layout_columns(
@@ -95,23 +129,23 @@ ui <- page_navbar(
   ),
 
   nav_panel("数据可视化",
-    layout_sidebar(
-      sidebar(
+    card(
+      card_header("筛选条件"),
+      layout_columns(
+        col_widths = c(4, 4, 4),
         selectInput("eda_district", "区域筛选",
                     choices = c("全部", levels(d$district)), selected = "全部"),
         selectInput("eda_var", "分析变量",
                     choices = c("挂牌单价" = "unit_price", "挂牌总价（万元）" = "total_price_w",
                                 "建筑面积（㎡）" = "area", "房龄（年）" = "building_age"),
                     selected = "unit_price"),
-        checkboxInput("eda_log", "对单价/总价取对数", value = FALSE),
-        open = list(desktop = "open", mobile = "always"),
-        width = 280
-      ),
-      card(card_header("分布与区域对比"), plotlyOutput("eda_hist", height = "340px")),
-      card(card_header("楼层区间 × 朝向 对比"), plotlyOutput("eda_box", height = "340px")),
-      card(card_header("面积-总价 关系（随机抽样 3,000 套）"),
-           plotlyOutput("eda_scatter", height = "400px"))
-    )
+        checkboxInput("eda_log", "对单价/总价取对数", value = FALSE)
+      )
+    ),
+    card(card_header("分布与区域对比（横轴截取 1%–99% 分位）"), plotlyOutput("eda_hist", height = "340px")),
+    card(card_header("楼层区间 × 朝向 对比（纵轴截取 0.5%–99.5% 分位）"), plotlyOutput("eda_box", height = "340px")),
+    card(card_header("面积-总价 关系（抽样 3,000 套；总价 2,500 万处为缩尾上界，故呈水平线）"),
+         plotlyOutput("eda_scatter", height = "420px"))
   ),
 
   nav_panel("数据预处理",
@@ -128,9 +162,9 @@ ui <- page_navbar(
     card(
       card_header("缺失值与异常值处理说明"),
       markdown("
-- **朝向缺失 1,355 条**：以区域众数填补（上海市场南向占优，众数为「朝南」）；
-- **建筑时间缺失 6,216 条**：先以同小区中位数填补（同一小区建筑年代一致），再以区域中位数、全局中位数兜底；
-- **面积 / 总价异常值**：1% 与 99% 分位缩尾，分别修正 524 / 458 条，消除 1,832㎡ 等极端挂牌对模型的影响；
+- **朝向缺失**：原始 1,355 条，去重后剩 1,301 条，以区域众数填补（上海市场南向占优，众数为「朝南」）；
+- **建筑时间缺失**：原始 6,216 条，去重后剩 5,797 条，先以同小区中位数填补（同一小区建筑年代一致），再以区域中位数、全局中位数兜底；
+- **面积 / 总价异常值**：1% 与 99% 分位缩尾，分别修正 524 / 496 条，消除 1,832㎡ 等极端挂牌对模型的影响；
 - **楼层字段**：解析「低区/6层」与「地上N层」两种格式，缺失降至 0；
 - **单价字段**：单价即「总价/面积」的取整派生值，28,201 条偏差恒为 0；这属字段恒等关系，不是独立信息，因此建模只使用总价，避免同一信息重复进入模型。
       ")
@@ -149,6 +183,28 @@ ui <- page_navbar(
       ")
     ),
     card(card_header("测试集指标对比"), DT::dataTableOutput("reg_metrics")),
+    card(
+      card_header("5 折交叉验证：结论是不是一次划分的运气"),
+      markdown("
+把 26,131 套按同一随机种子重做 5 折，每折 80% 训练 / 20% 测试，测试折互不重叠，最后把 5 折的样本外预测合并成 pooled 指标。
+
+- **排序稳定**：5 折中每一折都是 M3 < N3 < M2 ≈ M1，没有一折翻转；
+- **量级稳定**：M3 各折 RMSE 落在 101.9–114.8 万（标准差 4.8），与单次 70/30 的 106.6 万几乎相同；
+- **风险点**：M3 有 10.2% 的测试行属于「训练折里没见过的小区」，只能退回总体截距预测，这是折间波动的主要来源。
+      "),
+      DT::dataTableOutput("reg_cv"),
+      tags$img(src = "17_cv_rmse.png", width = "100%")
+    ),
+    card(
+      card_header("缩尾敏感性：把被截断的样本剔掉会怎样"),
+      markdown("
+1%–99% 缩尾把 388 行（1.5%）的上端截平，其中 141 行面积与总价同时被截。剔除这些行后重拟合：
+
+- M3 测试集 RMSE 从 106.6 万降到 92.2 万，M1 从 164.8 万降到 141.2 万——但两组的平均总价也从 568 万降到 544 万，说明降幅主要来自**去掉高价大户型这个难预测的尾巴**，不是模型变好；
+- MAPE 只从 8.91% 动到 8.77%（M3）、16.68% 到 16.37%（M1），相对误差口径几乎不受影响；
+- 结论：缩尾影响的是误差的**量级**，不影响模型之间的排序与相对精度判断。
+      ")
+    ),
     card(
       card_header("与朴素基线的对照（无模型规则）"),
       tags$img(src = "16_baseline_compare.png", width = "100%"),
@@ -183,19 +239,29 @@ ui <- page_navbar(
     card(card_header("ROC 曲线（测试集）"),
          tags$img(src = "14_roc.png", width = "100%")),
     card(card_header("分类指标对比"), DT::dataTableOutput("cls_metrics")),
+    card(
+      card_header("5 折交叉验证：分类结论的稳定性"),
+      markdown("
+分类集（17,433 套）同样做 5 折；每折的「小区中位面积」只用该折训练部分计算，避免折间信息泄漏。
+
+- 5 折 AUC 均值：C1 0.6695（sd 0.011）、C2 0.6664（sd 0.011）、C3 0.6293（sd 0.009），与单次 70/30 的 0.6711 / 0.6694 / 0.6368 基本重合；
+- 合并样本外预测的 pooled AUC：C1 0.6693、C2 0.6661、C3 0.6288，排序不变；
+- 需诚实说明：AUC 的折间波动约 ±0.011，C1 与 C2 的差距（0.003）落在这个范围之内，**二者优劣并不显著**，只能说都明显优于朴素贝叶斯。
+      "),
+      DT::dataTableOutput("cls_cv"),
+      tags$img(src = "18_cv_auc.png", width = "100%")
+    ),
     card(card_header("C1 逻辑回归系数与优势比 OR"), DT::dataTableOutput("cls_coef")),
     card(
       card_header("关键特征：小区内相对面积 rel_area"),
       markdown("
-标签是「本小区内的相对价格」，但最初的八特征集里没有任何「小区内的相对尺度」。补上 **rel_area = 本房面积 / 本小区中位面积**（只用面积与小区身份，不含价格，已核对无泄漏）：
+标签是「本小区内的相对价格」，但最初的八特征集里没有任何「小区内的相对尺度」。补上 **rel_area = 本房面积 / 本小区中位面积**（只用面积与小区身份，不含价格，已核对无泄漏），测试集 AUC 的逐步变化：
 
-| 特征方案 | 测试集 AUC |
-|---|---|
-| 基准八特征 | 0.6234 |
-| + log(面积)² | 0.6230 |
-| + log(面积)² + 房龄² | 0.6244 |
-| + 卧室密度 + 小区挂牌量 | 0.6240 |
-| **+ rel_area** | **0.6711** |
+- 基准八特征：0.6234
+- 加 log(面积)²：0.6230
+- 加 log(面积)² 与房龄²：0.6244
+- 加卧室密度与小区挂牌量：0.6240
+- **加 rel_area：0.6711**
 
 三个常规工程特征的增益都在 0.001 量级，rel_area 单项 **+0.0477**。它与 log(面积) 的调整 GVIF 只有 1.16，不构成共线性问题。
 
@@ -207,33 +273,37 @@ ui <- page_navbar(
   ),
 
   nav_panel("置业决策",
-    layout_sidebar(
-      sidebar(
+    card(
+      card_header("房源输入"),
+      layout_columns(
+        col_widths = c(7, 5),
         selectizeInput("app_community", "选择小区（可输入名称搜索）",
                        choices = comm_choices, selected = comm_opt$community[1],
                        options = list(placeholder = "输入小区名，如「中远两湾城」",
                                       maxOptions = 2000)),
-        conditionalPanel(
-          condition = "input.app_community == '__other__'",
-          selectInput("app_district", "区域（仅未指定小区时生效）", choices = levels(d$district))
-        ),
-        numericInput("app_area", "建筑面积（㎡）", value = 90, min = 30, max = 350, step = 1),
+        numericInput("app_area", "建筑面积（㎡）", value = 90, min = 30, max = 350, step = 1)
+      ),
+      conditionalPanel(
+        condition = "input.app_community == '__other__'",
+        selectInput("app_district", "区域（仅未指定小区时生效）", choices = levels(d$district))
+      ),
+      layout_columns(
+        col_widths = c(4, 4, 4),
         numericInput("app_bed", "卧室数", value = 2, min = 0, max = 8, step = 1),
         numericInput("app_liv", "客厅数", value = 1, min = 0, max = 4, step = 1),
         radioButtons("app_zone", "楼层区间", choices = c("低", "中", "高"), inline = TRUE),
         radioButtons("app_south", "朝向是否南向", choices = c("是" = TRUE, "否" = FALSE), inline = TRUE),
         numericInput("app_age", "房龄（年）", value = 15, min = 1, max = 105, step = 1),
-        numericInput("app_floors", "楼栋总层数", value = 18, min = 1, max = 90, step = 1),
-        actionButton("app_go", "生成估价与评级", class = "btn-primary", width = "100%"),
-        open = list(desktop = "open", mobile = "always"),
-        width = 300
+        numericInput("app_floors", "楼栋总层数", value = 18, min = 1, max = 90, step = 1)
       ),
-      card(card_header("估价结果（万元）"),
-           uiOutput("app_value_boxes")),
-      card(card_header("性价比评级"),
-           uiOutput("app_rating")),
-      card(card_header("模型解读"),
-           markdown("
+      actionButton("app_go", "生成估价与评级", class = "btn-primary")
+    ),
+    card(card_header("估价结果（万元）"),
+         uiOutput("app_value_boxes")),
+    card(card_header("性价比评级"),
+         uiOutput("app_rating")),
+    card(card_header("模型解读"),
+         markdown("
 - 选定小区后，估价采用 **M3 混合效应模型**：小区随机截距生效，相当于把该小区的挂牌水平作为先验，测试集 MAPE 8.9%。
 - 选择「不在列表中」时，M3 只能使用总体平均截距加区域固定效应，精度退化到 M1 水平；实测该口径的 80% 区间覆盖率为 82.8%（略偏保守）。
 - 评级采用 **C1 逻辑回归**，关键变量是「小区内相对面积」；测试集 AUC 0.6711。同一小区里面积越大，单价越可能低于中位——这是户型结构效应，不等于房子划算。
@@ -241,7 +311,6 @@ ui <- page_navbar(
 - 预测区间按残差方差解析计算，条件于所选小区；不代表成交价，也不构成置业建议。
 - 数据为 2017 年挂牌价，与当前市场存在时间差，仅作方法演示。
       "))
-    )
   )
 )
 
@@ -259,22 +328,32 @@ server <- function(input, output, session) {
     dd <- eda_data()
     v  <- input$eda_var
     x  <- dd[[v]]
-    if (input$eda_log && v %in% c("unit_price", "total_price_w")) x <- log(x)
+    use_log <- input$eda_log && v %in% c("unit_price", "total_price_w")
+    if (use_log) x <- log(x)
+    xr <- unname(quantile(x, c(0.01, 0.99)))
     gg <- ggplot(data.frame(x = x), aes(x)) +
       geom_histogram(bins = 45, fill = "#2C5F8A", colour = "white", alpha = 0.9) +
-      labs(x = input$eda_var, y = "房源数") + theme_minimal(base_size = 12)
+      coord_cartesian(xlim = xr) +
+      labs(x = if (use_log) paste0("log(", var_label[[v]], ")") else var_label[[v]],
+           y = "房源数") +
+      theme_minimal(base_size = 12)
     ggplotly(gg) %>% layout(margin = list(t = 20))
   })
 
   output$eda_box <- renderPlotly({
     dd <- eda_data()
     v  <- input$eda_var
+    dd$face <- factor(ifelse(dd$south_facing, "南向", "非南向"),
+                      levels = c("南向", "非南向"))
+    yr <- unname(quantile(dd[[v]], c(0.005, 0.995)))
     gg <- ggplot(dd, aes(floor_zone, .data[[v]], fill = floor_zone)) +
-      geom_boxplot(outlier.size = 0.5, alpha = 0.85) +
-      facet_wrap(~ ifelse(south_facing, "南向", "非南向")) +
-      scale_fill_manual(values = c("#2C5F8A", "#B5564A", "#7A9E6D")) +
-      labs(x = "楼层区间", y = input$eda_var) +
-      theme_minimal(base_size = 12) + theme(legend.position = "none")
+      geom_boxplot(outlier.size = 0.35, alpha = 0.85) +
+      facet_wrap(~ face) +
+      coord_cartesian(ylim = yr) +
+      scale_fill_manual(values = c(低 = "#2C5F8A", 中 = "#B5564A", 高 = "#7A9E6D")) +
+      labs(x = "楼层区间", y = var_label[[v]]) +
+      theme_minimal(base_size = 12) +
+      theme(legend.position = "none")
     ggplotly(gg) %>% layout(margin = list(t = 20))
   })
 
@@ -284,7 +363,7 @@ server <- function(input, output, session) {
                  aes(area, total_price_w, colour = floor_zone)) +
       geom_point(alpha = 0.45, size = 1) +
       geom_smooth(method = "lm", se = FALSE, colour = "black", linetype = 2, linewidth = 0.6) +
-      scale_colour_manual(values = c("#2C5F8A", "#B5564A", "#7A9E6D")) +
+      scale_colour_manual(values = c(低 = "#2C5F8A", 中 = "#B5564A", 高 = "#7A9E6D")) +
       labs(x = "建筑面积（㎡）", y = "挂牌总价（万元）", colour = "楼层区间") +
       theme_minimal(base_size = 12)
     ggplotly(gg) %>% layout(margin = list(t = 20))
@@ -302,22 +381,49 @@ server <- function(input, output, session) {
                     "28,201 条偏差均 <2%，按总价/面积重算单价",
                     "删除 2,049 条完全重复",
                     "删除 21 条（区域效应不可靠估计）",
-                    "修正 524 条面积、458 条总价",
-                    "小区中位数 → 区域中位数 → 全局中位数，共填 5,799 条",
-                    "区域众数 → 全局众数，共填 1,306 条",
+                    "修正 524 条面积、496 条总价",
+                    "小区中位数 → 区域中位数 → 全局中位数，共填 5,797 条",
+                    "区域众数 → 全局众数，共填 1,301 条",
                     "26,131 行 × 14 列，零缺失"))
-    datatable(steps, options = list(dom = "t", pageLength = 10), rownames = FALSE)
+    datatable(steps, options = list(dom = "t", pageLength = 10, ordering = FALSE),
+              rownames = FALSE)
   })
 
   # ---- 回归 ----
   output$reg_metrics <- DT::renderDataTable({
     m <- metrics_reg %>% mutate(across(where(is.numeric), ~ round(.x, 4)))
-    datatable(m, options = list(dom = "t", pageLength = 5), rownames = TRUE)
+    datatable(m, options = list(dom = "t", pageLength = 6), rownames = FALSE)
+  })
+
+  output$reg_cv <- DT::renderDataTable({
+    if (is.null(cv_reg))
+      return(datatable(data.frame(提示 = "尚未生成 results/cv_regression.csv，请先运行 code/04_validation.R"),
+                       rownames = FALSE, options = list(dom = "t")))
+    m <- cv_reg %>%
+      transmute(Model,
+                `RMSE 均值` = round(RMSE_mean, 1),
+                `RMSE 标准差` = round(RMSE_sd, 1),
+                `RMSE 合并` = round(RMSE_pooled, 1),
+                `MAPE 均值(%)` = round(MAPE_mean, 2),
+                `MAPE 标准差` = round(MAPE_sd, 2))
+    datatable(m, rownames = FALSE, options = list(dom = "t", pageLength = 6))
   })
 
   output$reg_coef <- DT::renderDataTable({
-    datatable(coef_reg %>% mutate(across(where(is.numeric), ~ round(.x, 4))),
+    datatable(fmt_coef(coef_reg),
               options = list(pageLength = 10, dom = "tp"), rownames = FALSE)
+  })
+
+  output$cls_cv <- DT::renderDataTable({
+    if (is.null(cv_cls))
+      return(datatable(data.frame(提示 = "尚未生成 results/cv_classification.csv，请先运行 code/04_validation.R"),
+                       rownames = FALSE, options = list(dom = "t")))
+    m <- cv_cls %>%
+      transmute(Model,
+                `AUC 均值` = round(AUC_mean, 4),
+                `AUC 标准差` = round(AUC_sd, 4),
+                `AUC 合并` = round(AUC_pooled, 4))
+    datatable(m, rownames = FALSE, options = list(dom = "t", pageLength = 6))
   })
 
   # ---- 分类 ----
@@ -327,7 +433,7 @@ server <- function(input, output, session) {
   })
 
   output$cls_coef <- DT::renderDataTable({
-    datatable(coef_cls %>% mutate(across(where(is.numeric), ~ round(.x, 4))),
+    datatable(fmt_coef(coef_cls),
               options = list(pageLength = 10, dom = "tp"), rownames = FALSE)
   })
 
@@ -404,6 +510,8 @@ server <- function(input, output, session) {
   }, ignoreNULL = TRUE)
 
   output$app_value_boxes <- renderUI({
+    if (is.null(input$app_go) || input$app_go == 0)
+      return(card_body(p(class = "text-muted", "设置好房源参数后，点击「生成估价与评级」。")))
     res <- app_result()
     tag <- if (res$is_other) "未指定小区，M3 退化为固定效应" else sprintf("小区随机截距生效 · %s", res$community)
     layout_columns(
@@ -420,6 +528,8 @@ server <- function(input, output, session) {
   })
 
   output$app_rating <- renderUI({
+    if (is.null(input$app_go) || input$app_go == 0)
+      return(card_body(p(class = "text-muted", "生成估价后，这里会给出「高性价比 / 市场价水平」评级与判定概率。")))
     res <- app_result()
     if (!res$cls_ok) {
       return(card_body(

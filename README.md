@@ -44,7 +44,8 @@ Reproduce the analysis (scripts locate the project root from their own path, so 
 1. `code/01_preprocess.R` — clean raw data → `data/processed`
 2. `code/02_eda.R` — exploratory visualizations → `figures/`
 3. `code/03_modeling.R` — regression + classification models and evaluation → `results/`
-4. `shiny::runApp("app")` — launch the prototype
+4. `code/04_validation.R` — 5-fold cross-validation and winsorization sensitivity → `results/`, `figures/17–18`
+5. `shiny::runApp("app")` (or `Rscript run_app.R`, which serves 127.0.0.1:8787) — launch the prototype
 
 ## Results (test set, 70/30 split, seed 20261203)
 
@@ -83,6 +84,46 @@ raises AUC to 0.7149 / 0.7408. See `results/label_deadzone.csv`.
 Diagnostics are written to `results/`: `baseline_naive.csv`,
 `label_deadzone.csv`, `model_diagnostics.csv`, `metrics_reg.csv`,
 `metrics_cls.csv`, `community_medians.csv`.
+
+## Validation (`code/04_validation.R`)
+
+A single 70/30 split is the headline protocol; robustness is checked separately
+with 5-fold cross-validation on the same cleaned data (seed 20261203).
+
+Regression (RMSE in 10k CNY, mean ± sd over folds, pooled = all out-of-fold
+predictions combined):
+
+| Model | RMSE mean | sd | RMSE pooled | MAPE mean |
+|---|---|---|---|---|
+| N3 community median unit price × area | 113.1 | 3.7 | 113.1 | 9.38% |
+| M1 multiple linear regression | 165.7 | 6.6 | 165.8 | 16.79% |
+| M2 polynomial regression | 166.0 | 8.0 | 166.1 | 16.65% |
+| M3 mixed effects | 106.7 | 4.8 | 106.8 | 8.71% |
+
+The ordering M3 < N3 < M2 ≈ M1 holds in all five folds, and M3 fold RMSE stays
+within 101.9–114.8, i.e. the single-split result is not a lucky partition. 10.2%
+of test rows belong to communities absent from the training fold; M3 falls back
+to the overall intercept there (`allow.new.level = TRUE`), which is the main
+source of fold-to-fold variation.
+
+Classification (AUC, `rel_area` recomputed inside each training fold only):
+
+| Model | AUC mean | sd | AUC pooled |
+|---|---|---|---|
+| C1 logistic regression | 0.6695 | 0.011 | 0.6693 |
+| C2 LDA | 0.6664 | 0.011 | 0.6661 |
+| C3 naive Bayes | 0.6293 | 0.009 | 0.6288 |
+
+C1 and C2 differ by 0.003, inside one standard deviation — their ordering is not
+statistically meaningful; both clearly beat naive Bayes.
+
+Winsorization sensitivity: the 1%–99% caps truncate 262 area rows and 267 total-price
+rows (141 rows both), 388 unique rows (1.5%) in total. Removing them and refitting
+lowers M3 test RMSE from 106.6 to 92.2 and M1 from 164.8 to 141.2, but the mean
+actual price also drops from 568 to 544 (the expensive tail is removed), while
+MAPE moves only 8.91% → 8.77% (M3) and 16.68% → 16.37% (M1). Winsorization
+therefore changes the magnitude of absolute error, not the relative accuracy or
+the model ranking.
 
 ## Team
 

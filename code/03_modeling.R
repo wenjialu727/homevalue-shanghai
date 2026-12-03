@@ -41,7 +41,7 @@ suppressPackageStartupMessages({
 d <- read.csv(file.path(root, "data", "processed", "housing_clean.csv"),
               fileEncoding = "UTF-8", stringsAsFactors = FALSE)
 d$district   <- factor(d$district)
-d$floor_zone <- factor(d$floor_zone)
+d$floor_zone <- factor(d$floor_zone, levels = c("低", "中", "高"))
 d$log_total  <- log(d$total_price_w)
 d$log_area   <- log(d$area)
 
@@ -221,6 +221,8 @@ reg_test_df <- data.frame(Model = factor(rownames(reg_test),
 p12 <- ggplot(reg_test_df, aes(Model, RMSE_orig, fill = Model)) +
   geom_col(width = 0.55, show.legend = FALSE) +
   geom_text(aes(label = sprintf("%.1f", RMSE_orig)), vjust = -0.5, size = 4) +
+  scale_fill_manual(values = c(M1 = "#2C5F8A", M2 = "#7A9E6D", M3 = "#B5564A")) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.08))) +
   labs(title = "回归模型测试集 RMSE（万元，越低越好）",
        y = "RMSE（万元）") +
   theme_bw(base_size = 12) + theme(plot.title = element_text(hjust = 0.5))
@@ -233,7 +235,15 @@ trs[num_cols] <- lapply(trs[num_cols], scale)
 m1s <- lm(as.formula(paste("log_total ~", feat_reg)), data = trs)
 std_b <- data.frame(var = names(coef(m1s))[-1], beta = as.numeric(coef(m1s))[-1])
 std_b <- std_b %>% arrange(beta)
-std_b$var <- factor(std_b$var, levels = std_b$var)
+label_map <- c(log_area = "log(面积)", bedrooms = "卧室数", living_rooms = "客厅数",
+               floor_zone低 = "楼层：低区", floor_zone中 = "楼层：中区",
+               floor_zone高 = "楼层：高区", south_facingTRUE = "南向",
+               building_age = "房龄", total_floors = "总层数")
+std_b$label <- ifelse(grepl("^district", std_b$var),
+                      paste0(sub("^district", "", std_b$var), "区"),
+                      ifelse(std_b$var %in% names(label_map),
+                             label_map[std_b$var], std_b$var))
+std_b$var <- factor(std_b$label, levels = std_b$label)
 p13 <- ggplot(std_b, aes(beta, var, fill = beta >= 0)) +
   geom_col(width = 0.6, show.legend = FALSE) +
   scale_fill_manual(values = c("TRUE" = "#4C78A8", "FALSE" = "#B5564A")) +
@@ -245,7 +255,9 @@ ggsave(file.path(figdir, "13_std_coef.png"), p13, width = 7.5, height = 5.5, dpi
 
 # 系数表落盘（供 Shiny 与报告）
 coef_reg <- as.data.frame(summary(m1)$coefficients)
+names(coef_reg) <- c("Estimate", "Std.Error", "t值", "p值")
 coef_reg$Variable <- rownames(coef_reg)
+coef_reg <- coef_reg[, c("Variable", "Estimate", "Std.Error", "t值", "p值")]
 write.csv(coef_reg, file.path(resdir, "coef_reg_m1.csv"), row.names = FALSE)
 
 # ---------------- 2. 分类建模 ----------------
@@ -410,16 +422,20 @@ cat(">=15 套口径: 样本", nrow(d15), " 小区", length(comm_n15),
     " C1 测试集 AUC", round(auc_15, 4), "\n")
 cat("结论: 两口径 AUC 持平，说明放宽阈值不损失精度，主要收益是区域代表性。\n")
 
-# ROC 曲线图
-png(file.path(figdir, "14_roc.png"), width = 900, height = 700, res = 140)
-plot(roc1, col = "#4C78A8", lwd = 2, legacy.axes = TRUE, xaxt = "n",
+# ROC 曲线图（自己画坐标轴，避免 pROC 默认把 1-特异度 反向排布）
+png(file.path(figdir, "14_roc.png"), width = 950, height = 720, res = 130)
+par(mar = c(4.4, 4.4, 3.2, 1.6), pty = "s")
+plot(NA, xlim = c(0, 1), ylim = c(0, 1), las = 1, asp = 1,
+     xlab = "1 - 特异度（假正率）", ylab = "敏感度（真正率）",
      main = "分类模型 ROC 曲线（测试集）")
-axis(1, at = seq(0, 1, 0.2), labels = sprintf("%.1f", seq(0, 1, 0.2)))
-plot(roc2, col = "#B5564A", lwd = 2, add = TRUE)
-plot(roc3, col = "#5B9BB0", lwd = 2, add = TRUE)
 abline(a = 0, b = 1, lty = 2, col = "grey70")
-legend("bottomright", bty = "n", lwd = 2,
-       col = c("#4C78A8", "#B5564A", "#5B9BB0"),
+cols <- c("#4C78A8", "#B5564A", "#5B9BB0")
+rocs <- list(roc1, roc2, roc3)
+for (i in 1:3) {
+  lines(1 - rocs[[i]]$specificities, rocs[[i]]$sensitivities, col = cols[i], lwd = 2)
+}
+legend("bottomright", bty = "n", lwd = 2, cex = 0.85, inset = c(0.02, 0.02),
+       col = cols,
        legend = c(sprintf("C1 逻辑回归 AUC=%.4f", aucs[1]),
                   sprintf("C2 LDA AUC=%.4f", aucs[2]),
                   sprintf("C3 朴素贝叶斯 AUC=%.4f", aucs[3])))
@@ -567,8 +583,10 @@ write.csv(diag_tab, file.path(resdir, "model_diagnostics.csv"), row.names = FALS
 
 # 分类系数 OR 表落盘
 coef_cls <- as.data.frame(summary(c1)$coefficients)
-coef_cls$Variable <- rownames(coef_cls)
+names(coef_cls) <- c("Estimate", "Std.Error", "z值", "p值")
 coef_cls$OR <- round(exp(coef_cls$Estimate), 4)
+coef_cls$Variable <- rownames(coef_cls)
+coef_cls <- coef_cls[, c("Variable", "Estimate", "Std.Error", "z值", "p值", "OR")]
 write.csv(coef_cls, file.path(resdir, "coef_cls_c1.csv"), row.names = FALSE)
 
 # ---------------- 3. 落盘给 Shiny ----------------
@@ -614,8 +632,15 @@ saveRDS(list(
   n_cls_train = nrow(tr_c), n_cls_test = nrow(te_c)
 ), file.path(resdir, "models.rds"))
 
-write.csv(round(reg_test, 4), file.path(resdir, "metrics_reg.csv"))
+reg_out <- data.frame(Model = rownames(reg_test),
+                      round(as.data.frame(reg_test), 4), row.names = NULL)
+write.csv(reg_out, file.path(resdir, "metrics_reg.csv"), row.names = FALSE)
 write.csv(cls_test, file.path(resdir, "metrics_cls.csv"), row.names = FALSE)
+
+# 同步图表到 app/www，避免两份副本长期不一致
+file.copy(list.files(figdir, pattern = "\\.png$", full.names = TRUE),
+          file.path(root, "app", "www"), overwrite = TRUE)
+cat("图表已同步至 app/www\n")
 
 sink()
 cat("MODELING_DONE\n")
