@@ -9,6 +9,9 @@ suppressPackageStartupMessages({
   library(ggplot2); library(dplyr)
 })
 
+# 注意: bslib 0.12.0 的 sidebar() 不填充 open 默认值会导致
+# "argument is of length zero" 渲染错误，两处 sidebar 均显式传 open 参数规避。
+
 # ---------- 全局数据加载 ----------
 d <- read.csv(file.path("..", "data", "processed", "housing_clean.csv"),
               fileEncoding = "UTF-8", stringsAsFactors = FALSE)
@@ -74,6 +77,7 @@ ui <- page_navbar(
                                 "建筑面积（㎡）" = "area", "房龄（年）" = "building_age"),
                     selected = "unit_price"),
         checkboxInput("eda_log", "对单价/总价取对数", value = FALSE),
+        open = list(desktop = "open", mobile = "always"),
         width = 280
       ),
       card(card_header("分布与区域对比"), plotlyOutput("eda_hist", height = "340px")),
@@ -160,6 +164,7 @@ ui <- page_navbar(
         numericInput("app_age", "房龄（年）", value = 15, min = 1, max = 105, step = 1),
         numericInput("app_floors", "楼栋总层数", value = 18, min = 1, max = 90, step = 1),
         actionButton("app_go", "生成估价与评级", class = "btn-primary", width = "100%"),
+        open = list(desktop = "open", mobile = "always"),
         width = 300
       ),
       card(card_header("估价结果（万元）"),
@@ -171,8 +176,7 @@ ui <- page_navbar(
 - 估价采用 **M3 混合效应模型**（测试集 MAPE 8.9%），同时给出 M1/M2 作对照；对未指定小区的房源，预测使用总体平均截距，区间为 ±1 倍残差标准差（对数尺度）。
 - 评级采用 **C1 逻辑回归**：输出「低于本小区行情」的概率，超过 Youden 阈值即判为高性价比。
 - 注意：估价基于 2017 年挂牌数据，仅作方法演示，不构成任何置业建议。
-      ")),
-      width = 1000
+      "))
     )
   )
 )
