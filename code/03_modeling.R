@@ -142,8 +142,11 @@ reg_comp <- data.frame(
   Model = c("M1 线性回归", "M2 多项式回归", "M3 混合效应"),
   R2_train = c(summary(m1)$r.squared, summary(m2)$r.squared,
                NA_real_),
-  AIC = round(c(AIC(m1), AIC(m2), AIC(m3)), 1),
-  BIC = round(c(BIC(m1), BIC(m2), BIC(m3)), 1))
+  AIC = round(c(AIC(m1), AIC(m2), AIC(m3_ml)), 1),
+  BIC = round(c(BIC(m1), BIC(m2), BIC(m3_ml)), 1))
+# 混合模型的 AIC/BIC 取 ML 口径（m3_ml）：REML 下的 AIC 与 lm 的 ML 口径不可横比
+cat("注: M3 的 AIC/BIC 为 ML 口径（AIC(m3_ml) =", round(AIC(m3_ml), 1),
+    "；REML 值", round(AIC(m3), 1), "不可与 lm 并列比较）。\n")
 # 混合模型训练 R2: 1 - var(resid)/var(y)
 reg_comp$R2_train[3] <- 1 - var(residuals(m3)) / var(tr$log_total)
 print(reg_comp)
@@ -573,12 +576,24 @@ cat(sprintf("80%% 预测区间实际覆盖: 已知小区 %.3f；未知小区 %.3
 cat("解读: 已知小区覆盖接近名义值；未知小区的区间过宽（区域固定效应吸收了部分\n")
 cat("      小区差异，tau 单独加回会重复计数），页面须标注两者可信度不同。\n")
 
+# 未登记小区在应用层切换为 M1 兜底，这里单独核对 M1 的区间覆盖率
+pi_m1 <- predict(m1, newdata = te, interval = "prediction", level = 0.8)
+pi_m1_cov <- mean(te$total_price_w >= exp(pi_m1[, "lwr"]) &
+                  te$total_price_w <= exp(pi_m1[, "upr"]))
+cat(sprintf("M1 80%% 预测区间覆盖: 整体 %.3f（未登记小区段 %.3f）\n", pi_m1_cov,
+            mean(te$total_price_w[!(te$community %in% tr$community)] >=
+                   exp(pi_m1[!(te$community %in% tr$community), "lwr"]) &
+                 te$total_price_w[!(te$community %in% tr$community)] <=
+                   exp(pi_m1[!(te$community %in% tr$community), "upr"]))))
+
 diag_tab <- data.frame(
   指标 = c("小区固定效应R2", "M3训练集R2", "特征净增量R2", "M3_ICC",
            "AIC含district_ML", "AIC不含district_ML", "面积单变量AUC",
-           "折价率均值", "折价率标准差", "PI覆盖_已知小区", "PI覆盖_未知小区"),
+           "折价率均值", "折价率标准差", "PI覆盖_已知小区", "PI覆盖_未知小区",
+           "PI覆盖_M1"),
   值 = c(r2_comm, reg_comp$R2_train[3], reg_comp$R2_train[3] - r2_comm, icc_m3,
-         AIC(m3_ml), AIC(m3_nd), auc_area, disc_bias, sd(disc_te), pi_known, pi_unseen))
+         AIC(m3_ml), AIC(m3_nd), auc_area, disc_bias, sd(disc_te), pi_known, pi_unseen,
+         pi_m1_cov))
 write.csv(diag_tab, file.path(resdir, "model_diagnostics.csv"), row.names = FALSE)
 
 # 分类系数 OR 表落盘

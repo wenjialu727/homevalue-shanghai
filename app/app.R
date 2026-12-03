@@ -305,9 +305,9 @@ ui <- page_navbar(
     card(card_header("模型解读"),
          markdown("
 - 选定小区后，估价采用 **M3 混合效应模型**：小区随机截距生效，相当于把该小区的挂牌水平作为先验，测试集 MAPE 8.9%。
-- 选择「不在列表中」时，M3 只能使用总体平均截距加区域固定效应，精度退化到 M1 水平；实测该口径的 80% 区间覆盖率为 82.8%（略偏保守）。
+- 选择「不在列表中」时，M3 没有随机截距，只剩总体截距加区域固定效应；实测该口径 RMSE 175.9 万，反而差于 M1 的 159.8 万（约高 10%），因此系统自动切换为 M1 估价，并采用 M1 的 80% 区间（实测覆盖 81.7%）。整体 RMSE 由 106.6 万降到 103.5 万。
 - 评级采用 **C1 逻辑回归**，关键变量是「小区内相对面积」；测试集 AUC 0.6711。同一小区里面积越大，单价越可能低于中位——这是户型结构效应，不等于房子划算。
-- 折价率已按测试集均值校准（原始偏置约 -0.4%：模型预测单价系统性略高于小区中位单价），使「持平」显示为 0%。
+- 折价率：已知小区按测试集均值校准（原始偏置约 -0.4%），使「持平」显示为 0%；未登记小区改用区域中位单价比较，不做小区级校准。
 - 预测区间按残差方差解析计算，条件于所选小区；不代表成交价，也不构成置业建议。
 - 数据为 2017 年挂牌价，与当前市场存在时间差，仅作方法演示。
       "))
@@ -485,20 +485,36 @@ server <- function(input, output, session) {
 
     fit_m1 <- predict(mods$m1, newdata = nd_reg, interval = "prediction", level = 0.8)
     fit_m2 <- predict(mods$m2, newdata = nd_reg, interval = "prediction", level = 0.8)
-    p_m3   <- as.numeric(exp(predict(mods$m3, newdata = nd_reg, allow.new.levels = TRUE)))
 
-    # M3 的 80% 预测区间：已知小区仅含残差方差；未知小区另加小区层方差
-    sd_pred <- if (is_other) sqrt(m3_sigma^2 + m3_tau) else m3_sigma
-    z80     <- qnorm(0.9)
-    pi_m3   <- p_m3 * exp(c(-1, 1) * z80 * sd_pred)
+    # M3 固定效应口径（未登记小区时没有随机截距可用）
+    p_m3_fix <- as.numeric(exp(predict(mods$m3, newdata = nd_reg, allow.new.levels = TRUE)))
+    sd_pred  <- if (is_other) sqrt(m3_sigma^2 + m3_tau) else m3_sigma
+    z80      <- qnorm(0.9)
+    pi_m3    <- p_m3_fix * exp(c(-1, 1) * z80 * sd_pred)
+
+    # 未登记小区：M3 只剩固定效应，实测 RMSE 175.9 万，差于 M1 的 159.8 万（约 +10%），
+    # 主估价切换为 M1，区间用 M1 的 80% 预测区间（未登记段实测覆盖 81.7%）
+    if (is_other) {
+      price      <- as.numeric(exp(fit_m1[1, "fit"]))
+      pi_use     <- c(as.numeric(exp(fit_m1[1, "lwr"])), as.numeric(exp(fit_m1[1, "upr"])))
+      model_main <- "M1 线性回归（兜底）"
+      disc_cal   <- 0   # disc_bias 按 M3 口径校准，M1 口径不适用
+    } else {
+      price      <- p_m3_fix
+      pi_use     <- pi_m3
+      model_main <- "M3 混合效应（推荐）"
+      disc_cal   <- disc_bias
+    }
 
     prob <- if (cls_ok) as.numeric(predict(mods$c1, newdata = nd_cls, type = "response")) else NA_real_
 
-    unit_pred <- p_m3 * 10000 / input$app_area
+    unit_pred <- price * 10000 / input$app_area
     list(m1 = as.numeric(exp(fit_m1[1, "fit"])),
          m1_lo = as.numeric(exp(fit_m1[1, "lwr"])), m1_hi = as.numeric(exp(fit_m1[1, "upr"])),
          m2 = as.numeric(exp(fit_m2[1, "fit"])),
-         m3 = p_m3, m3_lo = pi_m3[1], m3_hi = pi_m3[2],
+         price = price, lo = pi_use[1], hi = pi_use[2],
+         model_main = model_main,
+         m3_ref = p_m3_fix, m3_ref_lo = pi_m3[1], m3_ref_hi = pi_m3[2],
          prob = prob, cls_ok = cls_ok,
          unit = unit_pred, bench = bench, bench_n = bench_n,
          bench_label = bench_label, is_other = is_other,
@@ -506,24 +522,30 @@ server <- function(input, output, session) {
          a_ref = a_ref,
          # 折价率零点校准：测试集上 M3 预测单价系统性略高于小区中位单价，
          # 原始折价率均值 disc_bias，减去该值后「持平」才显示为 0%
-         discount = (bench - unit_pred) / bench - disc_bias)
+         discount = (bench - unit_pred) / bench - disc_cal)
   }, ignoreNULL = TRUE)
 
   output$app_value_boxes <- renderUI({
     if (is.null(input$app_go) || input$app_go == 0)
       return(card_body(p(class = "text-muted", "设置好房源参数后，点击「生成估价与评级」。")))
     res <- app_result()
-    tag <- if (res$is_other) "未指定小区，M3 退化为固定效应" else sprintf("小区随机截距生效 · %s", res$community)
+    tag <- if (res$is_other) "未登记小区：M3 无随机截距，已切换 M1 兜底" else sprintf("小区随机截距生效 · %s", res$community)
+    third_title <- if (res$is_other) "M3 仅固定效应 / M2" else "M1 / M2 对照"
+    third_val   <- if (res$is_other) {
+      paste0(round(res$m3_ref), " / ", round(res$m2), " 万元")
+    } else {
+      paste0(round(res$m1), " / ", round(res$m2), " 万元")
+    }
+    third_sub   <- if (res$is_other) "M3 无随机截距，实测误差高约 10%" else "课程基准 / 扩展模型"
     layout_columns(
-      value_box("M3 混合效应（推荐）",
-                paste0(round(res$m3), " 万元"),
-                paste0("80% 区间 ", round(res$m3_lo), "–", round(res$m3_hi), " 万"),
+      value_box(res$model_main,
+                paste0(round(res$price), " 万元"),
+                paste0("80% 区间 ", round(res$lo), "–", round(res$hi), " 万"),
                 showcase = bsicons::bs_icon("graph-up-arrow"), theme = "primary"),
       value_box("单位单价", paste0(format(round(res$unit), big.mark = ","), " 元/㎡"),
                 tag, showcase = bsicons::bs_icon("currency-yen")),
-      value_box("M1 / M2 对照",
-                paste0(round(res$m1), " / ", round(res$m2), " 万元"),
-                "课程基准 / 扩展模型", showcase = bsicons::bs_icon("bar-chart"))
+      value_box(third_title, third_val,
+                third_sub, showcase = bsicons::bs_icon("bar-chart"))
     )
   })
 
@@ -564,10 +586,15 @@ server <- function(input, output, session) {
       p(class = "text-muted small",
         sprintf("该房源面积 %.0f㎡，为参照中位面积（%.0f㎡）的 %.2f 倍；这个「小区内相对面积」是 C1 的关键解释变量。",
                 input$app_area, res$a_ref, input$app_area / res$a_ref)),
-      p(class = "text-muted small",
-        "折价率已按测试集均值校准（原始偏置约 -0.4%，即模型预测单价系统性略高于小区中位单价）；判定概率来自 C1 逻辑回归，两者口径不同，仅作交叉参考。"),
+      if (res$is_other) {
+        p(class = "text-muted small",
+          "折价率按区域中位单价比较，未做小区级校准（原校准量按 M3 口径估计，与 M1 口径相差约 ±0.5%）；判定概率来自 C1 逻辑回归，仅作参考。")
+      } else {
+        p(class = "text-muted small",
+          "折价率已按测试集均值校准（原始偏置约 -0.4%，即模型预测单价系统性略高于小区中位单价）；判定概率来自 C1 逻辑回归，两者口径不同，仅作交叉参考。")
+      },
       if (res$is_other) p(class = "text-warning small",
-        "未指定小区：基准已改用区域中位数，C1 的「同小区」假设不成立，此处评级仅供参考，建议选择具体小区后重算。")
+        "未指定小区：基准已改用区域中位数，C1 的「同小区」假设不成立，此处评级仅供参考，建议选择具体小区后重算；M3 已切换为 M1 兜底（实测 159.8 万，优于 M3 固定效应 175.9 万）。")
     )
   })
 }

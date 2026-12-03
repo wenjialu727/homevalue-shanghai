@@ -19,7 +19,8 @@ testServer(app, {
                     app_liv = 1, app_zone = "中", app_south = TRUE,
                     app_age = 15, app_floors = 18, app_go = 1)
   check("已知小区 概率", round(app_result()$prob, 4))
-  check("已知小区 M3", round(app_result()$m3, 1))
+  check("已知小区 主估价", round(app_result()$price, 1))
+  check("已知小区 模型口径", app_result()$model_main)
   check("已知小区 折价率", paste0(round(app_result()$discount * 100, 2), "%"))
   check("已知小区 参照面积", round(app_result()$a_ref, 1))
   check("估值卡片渲染", length(output$app_value_boxes) > 0)
@@ -29,7 +30,9 @@ testServer(app, {
   session$setInputs(app_community = "__other__", app_district = "浦东",
                     app_go = 2)
   check("未知小区 概率", round(app_result()$prob, 4))
-  check("未知小区 M3", round(app_result()$m3, 1))
+  check("未知小区 主估价", round(app_result()$price, 1))
+  check("未知小区 已切 M1", grepl("M1", app_result()$model_main))
+  check("未知小区 M1=M3兜底估算", isTRUE(all.equal(app_result()$price, app_result()$m1)))
   check("未知小区 参照面积", round(app_result()$a_ref, 1))
 
   # 3. 不在列表 + 静安（无分类评级分支）
@@ -40,8 +43,8 @@ testServer(app, {
   # 4. 边界: 30㎡ / 105 年 / 低区
   session$setInputs(app_district = "松江", app_area = 30, app_age = 100,
                     app_zone = "低", app_floors = 6, app_go = 4)
-  check("边界值 M3", round(app_result()$m3, 1))
-  check("边界值 区间", paste(round(app_result()$m3_lo, 1), round(app_result()$m3_hi, 1)))
+  check("边界值 主估价", round(app_result()$price, 1))
+  check("边界值 区间", paste(round(app_result()$lo, 1), round(app_result()$hi, 1)))
 
   # 5. 指标表读取（新模型，从落盘文件核对）
   check("分类指标行数", nrow(read.csv(file.path(app_dir, "..", "results", "metrics_cls.csv"))))

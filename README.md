@@ -125,6 +125,29 @@ MAPE moves only 8.91% → 8.77% (M3) and 16.68% → 16.37% (M1). Winsorization
 therefore changes the magnitude of absolute error, not the relative accuracy or
 the model ranking.
 
+## Deployment rule (`app/`)
+
+M3 buys its accuracy from the community random intercept, so it only applies to
+communities seen during training. For unlisted communities the intercept is
+unavailable and M3 reduces to its fixed effects; measured on the test split that
+regime gives RMSE 175.9 (10k CNY) against 159.8 for M1 — 10% worse.
+
+| Regime | Share of test rows | RMSE | MAPE | Used by app |
+|---|---|---|---|---|
+| M3, community seen | 87.9% | 93.1 | — | yes |
+| M3, community unseen | 12.1% | 175.9 | — | no |
+| M1, community unseen | 12.1% | 159.8 | — | yes (fallback) |
+| Mixed policy | 100% | 103.5 | — | yes |
+
+The app therefore switches to M1, together with M1's 80% prediction interval
+(measured coverage 81.7% on the unseen segment; M3 intervals cover 79.0% for seen
+communities and 82.8% for unseen ones). The mix lowers overall RMSE from 106.6 to
+103.5 without any extra model.
+
+AIC/BIC in the training-set comparison table are ML for all three models:
+AIC(m3) = -19154.9 in ML vs -18961.2 under REML, and the REML value is not
+comparable with the AIC of `lm`.
+
 ## Team
 
 Solo project by Wen Jialu (2451316). Process management evidence: git commit history, architecture decision records (docs/adr/), and AI-assisted workflow logs reported in the project report.
