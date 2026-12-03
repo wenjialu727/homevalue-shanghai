@@ -1,5 +1,5 @@
 ================ 预处理日志 ================
-时间: 2026-12-03 11:49 
+时间: 2026-12-03 11:53 
 
 == Step 1 读取原始数据 ==
 原始维度: 28201 x 9 
@@ -50,26 +50,26 @@ south_facing: 24381 套朝南(含南向组合)， 2465 套非南向， 1355 套�
 == Step 5 重复记录 ==
 完全重复行数: 2049 -> 删除
 去重后行数: 26152 
-小样本区域(<50套)并入"其他": 崇明, 金山, 静安 
-合并后区域数: 15 
+删除挂牌量<20的区域样本: 崇明, 金山 共 21 行
+删除后区域数: 15 , 行数: 26131 
 
 == Step 6 异常值处理 ==
-area 缩尾: 修改 524 行, 阈值 31.43 347.98 
-total_price_w 缩尾: 修改 458 行, 阈值 120 2500 
-缩尾后 area 范围: 31.4251 347.9782 , total_price_w 范围: 120 2500 
+area 缩尾: 修改 524 行, 阈值 31.42 348.02 
+total_price_w 缩尾: 修改 496 行, 阈值 122 2500 
+缩尾后 area 范围: 31.423 348.016 , total_price_w 范围: 122 2500 
 
 == Step 7 缺失值填补 ==
-built_year 小区级填补后缺失: 4393 
+built_year 小区级填补后缺失: 4392 
 built_year 区域级填补后缺失: 0 
-built_year 全局填补后缺失: 0 (共填补 5799 行)
+built_year 全局填补后缺失: 0 (共填补 5797 行)
 south_facing 区域级填补后缺失: 0 
-south_facing 全局填补后缺失: 0 (共填补 1306 行)
+south_facing 全局填补后缺失: 0 (共填补 1301 行)
 房龄基准年: 2017 , building_age 范围: 1 105 
 建筑年代异常(负房龄)行数已归零: 0 
 
 == Step 8 变量整理 ==
 输出变量: community, district, layout, bedrooms, living_rooms, area, floor_zone, total_floors, south_facing, built_year, building_age, total_price_w, unit_price, orientation 
-最终维度: 26152 x 14 
+最终维度: 26131 x 14 
 最终缺失数:
     community      district        layout      bedrooms  living_rooms 
             0             0             0             0             0 
@@ -79,7 +79,7 @@ south_facing 全局填补后缺失: 0 (共填补 1306 行)
             0             0             0             0 
 区域分布:
 
-浦东 宝山 闵行 杨浦 徐汇 普陀 长宁 松江 嘉定 闸北 青浦 虹口 黄浦 奉贤 其他 
-1999 1997 1997 1997 1996 1993 1993 1992 1983 1853 1753 1676 1490 1374   59 
+浦东 宝山 闵行 杨浦 徐汇 普陀 长宁 松江 嘉定 闸北 青浦 虹口 黄浦 奉贤 静安 
+1999 1997 1997 1997 1996 1993 1993 1992 1983 1853 1753 1676 1490 1374   38 
 
-已写出: C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策/data/processed/housing_clean.csv ( 2430114 bytes )
+已写出: C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策/data/processed/housing_clean.csv ( 2427694 bytes )

@@ -91,11 +91,13 @@ cat("完全重复行数:", sum(dup_rows), "-> 删除\n")
 d <- d[!dup_rows, ]
 cat("去重后行数:", nrow(d), "\n")
 
-# 5.2 小样本区域合并（<50 套并入"其他"，保证区域哑变量在后续模型中稳定）
-small_districts <- names(which(table(d$district) < 50))
-cat("小样本区域(<50套)并入\"其他\":", paste(small_districts, collapse = ", "), "\n")
-d$district[d$district %in% small_districts] <- "其他"
-cat("合并后区域数:", length(unique(d$district)), "\n\n")
+# 5.2 小样本区域处理：挂牌量<20的区域（崇明、金山）样本过少，区域效应不可靠估计，直接删除；
+#     静安(38套)保留独立层级，避免并入"其他"造成无法解释的伪类别
+small_districts <- names(which(table(d$district) < 20))
+cat("删除挂牌量<20的区域样本:", paste(small_districts, collapse=", "),
+    "共", sum(d$district %in% small_districts), "行\n")
+d <- d[!(d$district %in% small_districts), ]
+cat("删除后区域数:", length(unique(d$district)), ", 行数:", nrow(d), "\n\n")
 
 # ---------- 6. 异常值处理（1% / 99% 分位缩尾） ----------
 cat("== Step 6 异常值处理 ==\n")
