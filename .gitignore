@@ -1,0 +1,6 @@
+.Rhistory
+.RData
+.Rproj.user
+*.log
+report/*_cache/
+report/*_files/

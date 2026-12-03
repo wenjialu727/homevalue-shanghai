@@ -1,0 +1,49 @@
+# HomeValue Shanghai
+
+Statistical Analysis & Modeling — course final project (Tongji University, Fall 2026).
+
+An interactive decision-support system for Shanghai resale housing:
+
+- **Regression** — predict a listing's asking total price and unit price (linear regression baseline, ridge / GLM extensions).
+- **Classification** — identify below-market ("high-value") listings (logistic regression baseline, LDA extension).
+- **Prototype system** — Shiny web app covering EDA, preprocessing, modeling, evaluation, and an application scenario ("enter a listing's features → get estimated price and value rating").
+
+## Repository layout
+
+```
+data/raw        original Lianjia Shanghai listings (sh.csv, GBK encoded)
+data/processed  cleaned datasets produced by preprocessing scripts
+code/           analysis, preprocessing and modeling scripts
+app/            Shiny prototype system
+report/         R Markdown project report
+docs/adr/       architecture decision records
+figures/        generated plots
+video/          video abstract assets
+CONTEXT.md      domain glossary
+```
+
+## Data source
+
+Lianjia second-hand housing listings in Shanghai: 28,201 records × 9 fields.
+
+- Original: Heywhale 链家二手房数据集 (小鲸, 2017)
+- Mirror used here: [Lianjia_Second-hand_Housing_Dataset](https://gitlab.scnet.cn:9002/dataset/yiziqinx/Lianjia_Second-hand_Housing_Dataset) (Apache-2.0)
+
+## Getting started
+
+Requirements: R ≥ 4.6.
+
+```r
+install.packages(c("shiny","shinythemes","DT","plotly","corrplot",
+                   "glmnet","MASS","pROC","tidyverse","rmarkdown"))
+```
+
+Reproduce the analysis:
+
+1. `code/01_preprocess.R` — clean raw data → `data/processed`
+2. `code/02_modeling.R` — regression + classification models and evaluation
+3. `shiny::runApp("app")` — launch the prototype
+
+## Team
+
+TBD
