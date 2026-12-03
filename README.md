@@ -46,4 +46,4 @@ Reproduce the analysis:
 
 ## Team
 
-TBD
+Solo project by Wen Jialu (2451316). Process management evidence: git commit history, architecture decision records (docs/adr/), and AI-assisted workflow logs reported in the project report.

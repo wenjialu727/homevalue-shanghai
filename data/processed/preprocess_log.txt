@@ -1,0 +1,85 @@
+================ 预处理日志 ================
+时间: 2026-12-03 11:49 
+
+== Step 1 读取原始数据 ==
+原始维度: 28201 x 9 
+重命名后列名: community, layout, area, district, floor, orientation, total_price_w, unit_price, built_year_raw 
+
+== Step 2 结构检查 ==
+数值列类型: total_price_w = integer , unit_price = integer 
+原始缺失数(NA/空串):
+     community         layout           area       district          floor 
+             0              0              0              0              0 
+   orientation  total_price_w     unit_price built_year_raw 
+          1355              0              0           6216 
+
+== Step 3 解析结构化字段 ==
+户型解析失败行数: 0 
+户型分布(top):
+
+2室2厅 2室1厅 3室2厅 1室1厅 3室1厅 4室2厅 1室0厅 2室0厅 
+  6271   6244   6100   3585   1229   1160   1116   1013 
+
+楼层解析失败行数: 0 
+特殊格式(地上N层)行数: 755 -> 按地上层数推导楼层区间
+楼层区间分布:
+
+   低    高    中 
+ 9072 10192  8937 
+总层数范围: 1 90 
+
+建筑时间解析失败(非空但无年份)行数: 0 
+建筑年代范围: 1912 2016 
+
+朝向映射结果:
+
+                 (进门)   (进门) 北   (进门) 东 (进门) 东南 (进门) 东西 
+       1355          25         148          32           7           3 
+  (进门) 南 (进门) 南北   (进门) 西 (进门) 西北 (进门) 西南          朝 
+        297         116          25           1           2         688 
+       朝北        朝东      朝东北      朝东南      朝东西        朝南 
+        427         330         152         663         135       11394 
+     朝南北        朝西      朝西北      朝西南 
+      11436         220         154         591 
+south_facing: 24381 套朝南(含南向组合)， 2465 套非南向， 1355 套缺失
+
+== Step 4 单价一致性校验 ==
+单价与总价/面积偏差>2%的行数: 0 (统一按总价/面积重算单价)
+重算后单价范围: 8996.5 199639.6 
+
+== Step 5 重复记录 ==
+完全重复行数: 2049 -> 删除
+去重后行数: 26152 
+小样本区域(<50套)并入"其他": 崇明, 金山, 静安 
+合并后区域数: 15 
+
+== Step 6 异常值处理 ==
+area 缩尾: 修改 524 行, 阈值 31.43 347.98 
+total_price_w 缩尾: 修改 458 行, 阈值 120 2500 
+缩尾后 area 范围: 31.4251 347.9782 , total_price_w 范围: 120 2500 
+
+== Step 7 缺失值填补 ==
+built_year 小区级填补后缺失: 4393 
+built_year 区域级填补后缺失: 0 
+built_year 全局填补后缺失: 0 (共填补 5799 行)
+south_facing 区域级填补后缺失: 0 
+south_facing 全局填补后缺失: 0 (共填补 1306 行)
+房龄基准年: 2017 , building_age 范围: 1 105 
+建筑年代异常(负房龄)行数已归零: 0 
+
+== Step 8 变量整理 ==
+输出变量: community, district, layout, bedrooms, living_rooms, area, floor_zone, total_floors, south_facing, built_year, building_age, total_price_w, unit_price, orientation 
+最终维度: 26152 x 14 
+最终缺失数:
+    community      district        layout      bedrooms  living_rooms 
+            0             0             0             0             0 
+         area    floor_zone  total_floors  south_facing    built_year 
+            0             0             0             0             0 
+ building_age total_price_w    unit_price   orientation 
+            0             0             0             0 
+区域分布:
+
+浦东 宝山 闵行 杨浦 徐汇 普陀 长宁 松江 嘉定 闸北 青浦 虹口 黄浦 奉贤 其他 
+1999 1997 1997 1997 1996 1993 1993 1992 1983 1853 1753 1676 1490 1374   59 
+
+已写出: C:/Users/wenji/Desktop/统计分析与建模/期末项目-上海二手房置业决策/data/processed/housing_clean.csv ( 2430114 bytes )
