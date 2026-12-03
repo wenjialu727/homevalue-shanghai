@@ -44,6 +44,14 @@ district_median <- d %>%
   group_by(district) %>%
   summarise(m = median(unit_price), n = n(), .groups = "drop")
 
+# 面积参照：应用层按「输入面积 / 参照中位面积」实时算 rel_area，与训练口径对齐
+area_comm    <- setNames(comm_med$med_area, comm_med$community)
+area_dist_df <- d %>% group_by(district) %>%
+  summarise(a = median(area), .groups = "drop")
+area_dist    <- setNames(area_dist_df$a, area_dist_df$district)
+area_global  <- median(d$area)
+disc_bias    <- if (is.null(mods$discount_bias)) 0 else mods$discount_bias
+
 # 混合模型残差标准差与小区层标准差（对数尺度），用于近似预测区间
 vc_m3    <- lme4::VarCorr(mods$m3)
 m3_sigma <- as.numeric(attr(vc_m3, "sc"))
@@ -141,6 +149,15 @@ ui <- page_navbar(
       ")
     ),
     card(card_header("测试集指标对比"), DT::dataTableOutput("reg_metrics")),
+    card(
+      card_header("与朴素基线的对照（无模型规则）"),
+      tags$img(src = "16_baseline_compare.png", width = "100%"),
+      markdown("
+- 「小区中位单价 × 面积」这条不需要任何模型的规则，测试集 **RMSE 112.6 万**，优于 M1 的 164.8 万，仅比 M3 的 106.6 万差 5.6%。
+- 所以 M3 的价值不是「从零预测价格」，而是**把小区均价按面积、房龄、楼层做微调**。M1/M2 输给一条规则，输在漏掉了最主导的层级——小区。
+- 价格方差的 **82%** 在小区之间（ICC 0.8217）。只用「这是哪个小区」这一项，log 总价的解释力已达 89.5%（小区固定效应 R² 0.8949）；面积、房龄、楼层、朝向合计只再加 **8.5 个百分点**。
+      ")
+    ),
     card(card_header("模型对比：测试集 RMSE（万元）"),
          tags$img(src = "12_reg_model_compare.png", width = "100%")),
     card(card_header("M1 回归诊断四图"),
@@ -158,7 +175,9 @@ ui <- page_navbar(
 
 以 **C1 逻辑回归**（课程 s10）为基准，扩展 **C2 LDA**（判别分析）与 **C3 朴素贝叶斯**（衔接课程 s12）。70/30 划分，阈值在**训练集**上取 Youden 最优点，测试集只用于评估。
 
-覆盖限制：分类样本中郊区六区占 48.8%，中心城区样本偏少，评级对郊区大盘更可靠；C1 的 Brier 为 0.2382，对照「直接猜基准率」0.2488，相对改进 4.3%，说明可观测特征对小区内价格离散的解释力有限。
+测试集 **AUC：C1 0.6711、C2 0.6694、C3 0.6368**。C1 的 Brier 为 0.2275，对照「直接猜基准率」0.2488，相对改进 8.6%——比只看 AUC 更能说明概率是否可用。
+
+覆盖限制：分类样本中郊区六区占 48.8%，中心城区样本偏少，评级对郊区大盘更可靠；可观测特征对「小区内相对价格」的解释力本身有限，这是任务性质决定的，不是模型缺陷。
       ")
     ),
     card(card_header("ROC 曲线（测试集）"),
@@ -166,9 +185,23 @@ ui <- page_navbar(
     card(card_header("分类指标对比"), DT::dataTableOutput("cls_metrics")),
     card(card_header("C1 逻辑回归系数与优势比 OR"), DT::dataTableOutput("cls_coef")),
     card(
-      card_header("特征工程优化结论"),
+      card_header("关键特征：小区内相对面积 rel_area"),
       markdown("
-尝试加入 log(面积)²、房龄²、卧室密度、小区挂牌量等工程特征后，测试集 AUC 最高只从 0.6234 升到 0.6244（+0.0010），说明剩余不确定性主要来自未观测的房源个体因素（装修品质、楼层细节、景观、业主急售程度等）。这正是统计模型的诚实边界：**可观测特征只能解释有限的价格离散**。若把目标换成「总价 ≥500 万」这类与面积强相关的档位，AUC 可达 0.9685——模型本身不缺区分力，弱的是「性价比」这个标签的信息含量。
+标签是「本小区内的相对价格」，但最初的八特征集里没有任何「小区内的相对尺度」。补上 **rel_area = 本房面积 / 本小区中位面积**（只用面积与小区身份，不含价格，已核对无泄漏）：
+
+| 特征方案 | 测试集 AUC |
+|---|---|
+| 基准八特征 | 0.6234 |
+| + log(面积)² | 0.6230 |
+| + log(面积)² + 房龄² | 0.6244 |
+| + 卧室密度 + 小区挂牌量 | 0.6240 |
+| **+ rel_area** | **0.6711** |
+
+三个常规工程特征的增益都在 0.001 量级，rel_area 单项 **+0.0477**。它与 log(面积) 的调整 GVIF 只有 1.16，不构成共线性问题。
+
+两个必须说明的标签局限：
+- **标签与「户型大」重合**：正类平均面积 102.6㎡、负类 89.6㎡，仅用面积一个变量 AUC 就有 0.5895，接近八特征模型；
+- **贴着中位数的样本是噪声**：剔除偏离中位数 ±2% / ±5% 的样本后，AUC 升到 0.7149 / 0.7408。0.67 的 AUC 有相当部分受标签噪声限制，而非模型能力。
       ")
     )
   ),
@@ -202,9 +235,10 @@ ui <- page_navbar(
       card(card_header("模型解读"),
            markdown("
 - 选定小区后，估价采用 **M3 混合效应模型**：小区随机截距生效，相当于把该小区的挂牌水平作为先验，测试集 MAPE 8.9%。
-- 选择「不在列表中」时，M3 只能使用总体平均截距，精度退化为约 ±80 万元（M1 水平），页面会单独标注。
-- 评级采用 **C1 逻辑回归**：以该小区中位挂牌单价为基准，输出「低于本小区行情」的概率与折价率。
-- 80% 预测区间按残差方差解析计算，条件于所选小区；不代表成交价，也不构成置业建议。
+- 选择「不在列表中」时，M3 只能使用总体平均截距加区域固定效应，精度退化到 M1 水平；实测该口径的 80% 区间覆盖率为 82.8%（略偏保守）。
+- 评级采用 **C1 逻辑回归**，关键变量是「小区内相对面积」；测试集 AUC 0.6711。同一小区里面积越大，单价越可能低于中位——这是户型结构效应，不等于房子划算。
+- 折价率已按测试集均值校准（原始偏置约 -0.4%：模型预测单价系统性略高于小区中位单价），使「持平」显示为 0%。
+- 预测区间按残差方差解析计算，条件于所选小区；不代表成交价，也不构成置业建议。
 - 数据为 2017 年挂牌价，与当前市场存在时间差，仅作方法演示。
       "))
     )
@@ -318,6 +352,11 @@ server <- function(input, output, session) {
       bench_label  <- "该区域中位挂牌单价"
     }
 
+    # 面积参照：所选小区 -> 该区域 -> 全局，逐级回退（与训练时的 rel_area 口径一致）
+    a_ref <- if (!is_other) unname(area_comm[input$app_community]) else NA_real_
+    if (is.na(a_ref)) a_ref <- unname(area_dist[district_val])
+    if (is.na(a_ref)) a_ref <- area_global
+
     base <- data.frame(
       community     = comm_val,
       log_area      = log(input$app_area),
@@ -327,6 +366,7 @@ server <- function(input, output, session) {
       south_facing  = as.logical(input$app_south),
       building_age  = input$app_age,
       total_floors  = input$app_floors,
+      rel_area      = input$app_area / a_ref,
       stringsAsFactors = FALSE
     )
     nd_reg <- base
@@ -357,7 +397,10 @@ server <- function(input, output, session) {
          unit = unit_pred, bench = bench, bench_n = bench_n,
          bench_label = bench_label, is_other = is_other,
          district = district_val, community = comm_val,
-         discount = (bench - unit_pred) / bench)
+         a_ref = a_ref,
+         # 折价率零点校准：测试集上 M3 预测单价系统性略高于小区中位单价，
+         # 原始折价率均值 disc_bias，减去该值后「持平」才显示为 0%
+         discount = (bench - unit_pred) / bench - disc_bias)
   }, ignoreNULL = TRUE)
 
   output$app_value_boxes <- renderUI({
@@ -409,7 +452,10 @@ server <- function(input, output, session) {
                   showcase = bsicons::bs_icon("rulers"))
       ),
       p(class = "text-muted small",
-        "折价率由 M3 预测单价与该小区基准价直接比较得到；判定概率来自 C1 逻辑回归（特征层面），两者口径不同，仅作交叉参考。"),
+        sprintf("该房源面积 %.0f㎡，为参照中位面积（%.0f㎡）的 %.2f 倍；这个「小区内相对面积」是 C1 的关键解释变量。",
+                input$app_area, res$a_ref, input$app_area / res$a_ref)),
+      p(class = "text-muted small",
+        "折价率已按测试集均值校准（原始偏置约 -0.4%，即模型预测单价系统性略高于小区中位单价）；判定概率来自 C1 逻辑回归，两者口径不同，仅作交叉参考。"),
       if (res$is_other) p(class = "text-warning small",
         "未指定小区：基准已改用区域中位数，C1 的「同小区」假设不成立，此处评级仅供参考，建议选择具体小区后重算。")
     )

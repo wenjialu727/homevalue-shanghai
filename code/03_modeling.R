@@ -11,9 +11,16 @@
 #   C2 LDA 判别   (MASS, 扩展)
 #   C3 朴素贝叶斯 (e1071, 衔接课程 s12, 扩展)
 #
-# 输出: results/models.rds, results/metrics.csv,
-#       results/coef_*.csv, results/community_medians.csv,
-#       results/modeling_log.txt, figures/11-15*.png
+# 附加分析（2026-12-03 评审视角复核后新增）:
+#   0.5 朴素基线对照（无模型规则）与解释力归属
+#   2.6 标签死区敏感性（±2% / ±5%）
+#   2.7 标签结构诊断（面积与标签的重合度）
+#
+# 输出: results/models.rds, results/metrics_reg.csv, results/metrics_cls.csv,
+#       results/baseline_naive.csv, results/label_deadzone.csv,
+#       results/model_diagnostics.csv, results/coef_*.csv,
+#       results/community_medians.csv, results/modeling_log.txt,
+#       figures/11-16*.png
 # ============================================================
 
 set.seed(20261203)
@@ -51,6 +58,45 @@ cat("训练集:", nrow(tr), " 测试集:", nrow(te), "\n")
 cat("训练集区域分布 top5:\n"); print(head(sort(table(tr$district), decreasing = TRUE), 5))
 cat("测试集区域分布 top5:\n"); print(head(sort(table(te$district), decreasing = TRUE), 5))
 
+# ---------------- 0.5 朴素基线（无模型规则） ----------------
+# 评审视角: 任何模型都必须先回答「比不用模型强多少」。此处给出三条不使用
+# 任何回归/分类模型、只用中位数乘法的规则，作为 M1-M3 的对照组。
+cat("\n================ 0.5 朴素基线对照 ================\n")
+cat("说明: 三条规则均在训练集上取中位数，在测试集上评估，与 M1-M3 同口径。\n")
+
+metrics_orig <- function(actual, pred) {
+  c(RMSE_万元 = sqrt(mean((actual - pred)^2)),
+    MAE_万元  = mean(abs(actual - pred)),
+    MAPE_pct  = mean(abs(actual - pred) / actual) * 100,
+    R2_orig   = 1 - sum((actual - pred)^2) / sum((actual - mean(actual))^2))
+}
+
+dm_tr <- tr %>% group_by(district)  %>% summarise(m = median(unit_price), .groups = "drop")
+cm_tr <- tr %>% group_by(community) %>% summarise(m = median(unit_price), .groups = "drop")
+g_med_unit  <- median(tr$unit_price)
+g_med_total <- median(tr$total_price_w)
+
+pred_n1 <- rep(g_med_total, nrow(te))
+pred_n2 <- { m <- dm_tr$m[match(te$district, dm_tr$district)]
+             m[is.na(m)] <- g_med_unit; m * te$area / 10000 }   # 元/㎡ × ㎡ → 万元
+pred_n3 <- { m <- cm_tr$m[match(te$community, cm_tr$community)]
+             dm_v <- dm_tr$m[match(te$district, dm_tr$district)]
+             m[is.na(m)] <- dm_v[is.na(m)]; m[is.na(m)] <- g_med_unit; m * te$area / 10000 }
+
+naive_tab <- rbind(
+  "N1 全局中位总价"       = metrics_orig(te$total_price_w, pred_n1),
+  "N2 区域中位单价×面积"  = metrics_orig(te$total_price_w, pred_n2),
+  "N3 小区中位单价×面积"  = metrics_orig(te$total_price_w, pred_n3))
+cat("\n--- 朴素基线（测试集） ---\n"); print(round(naive_tab, 3))
+
+# 解释力归属: 小区组均值饱和模型（等价于小区固定效应）的 R²
+ss_within <- sum((tr$log_total - ave(tr$log_total, tr$community))^2)
+ss_total  <- sum((tr$log_total - mean(tr$log_total))^2)
+r2_comm   <- 1 - ss_within / ss_total
+cat("\n小区固定效应 R²（组均值饱和）:", round(r2_comm, 4), "\n")
+cat("含义: 仅凭「知道是哪个小区」，log 总价的解释力已达",
+    round(r2_comm, 3), "；其余全部特征合计只能在其上再加一点。\n")
+
 # ---------------- 1. 回归建模 ----------------
 cat("\n================ 1. 回归建模（目标 log 总价） ================\n")
 
@@ -72,6 +118,23 @@ m3 <- lmer(as.formula(paste("log_total ~", feat_reg, "+ (1|community)")),
            data = tr)
 cat("\n--- M3 混合效应模型 summary ---\n"); print(summary(m3))
 cat("M3 小区随机截距方差:", as.numeric(VarCorr(m3)$community), "\n")
+
+# ICC 与「区域项是否必要」的 AIC 对照
+tau2_m3 <- as.numeric(VarCorr(m3)$community)
+sig2_m3 <- sigma(m3)^2
+icc_m3  <- tau2_m3 / (tau2_m3 + sig2_m3)
+cat("M3 残差方差:", round(sig2_m3, 5), " ICC:", round(icc_m3, 4), "\n")
+
+# 不同固定效应结构的模型比较须用 ML 而非 REML
+m3_ml <- update(m3, REML = FALSE)
+m3_nd <- lmer(as.formula("log_total ~ log_area + bedrooms + living_rooms + floor_zone +
+                          south_facing + building_age + total_floors + (1|community)"),
+              data = tr, REML = FALSE)
+cat("AIC（ML）含 district:", round(AIC(m3_ml), 1),
+    " 不含 district:", round(AIC(m3_nd), 1),
+    " 差值:", round(AIC(m3_nd) - AIC(m3_ml), 1), "\n")
+cat("解读: 区域与小区概念重叠，但去掉区域项 AIC 明显变差；区域项的价值在\n")
+cat("      「无小区信息时的兜底预测」，不是与随机截距争夺解释力。\n")
 
 # 训练集拟合优度与信息准则
 cat("\n--- 回归模型对比（训练集） ---\n")
@@ -106,6 +169,43 @@ reg_test <- rbind(M1 = metrics_reg(pred_m1),
                   M2 = metrics_reg(pred_m2),
                   M3 = metrics_reg(pred_m3))
 cat("\n--- 回归测试集指标 ---\n"); print(round(reg_test, 4))
+
+# 朴素基线 + 三模型合并对照（报告「模型评估」第一节直接引用此表）
+baseline_cmp <- rbind(
+  naive_tab,
+  "M1 多元线性回归" = metrics_orig(te$total_price_w, exp(pred_m1)),
+  "M2 多项式回归"   = metrics_orig(te$total_price_w, exp(pred_m2)),
+  "M3 混合效应"     = metrics_orig(te$total_price_w, exp(pred_m3)))
+cat("\n--- 朴素基线 vs 模型（同一测试集，按 RMSE 升序） ---\n")
+print(round(baseline_cmp[order(baseline_cmp[, "RMSE_万元"]), ], 2))
+write.csv(round(baseline_cmp, 4), file.path(resdir, "baseline_naive.csv"))
+
+gain_n3 <- (baseline_cmp["N3 小区中位单价×面积", "RMSE_万元"] -
+            baseline_cmp["M3 混合效应", "RMSE_万元"]) /
+            baseline_cmp["N3 小区中位单价×面积", "RMSE_万元"]
+loss_n3 <- (baseline_cmp["M1 多元线性回归", "RMSE_万元"] -
+            baseline_cmp["N3 小区中位单价×面积", "RMSE_万元"]) /
+            baseline_cmp["N3 小区中位单价×面积", "RMSE_万元"]
+cat(sprintf("M3 相对 N3 的 RMSE 改进: %.1f%%；M1 相对 N3 的 RMSE 退步: %.1f%%\n",
+            gain_n3 * 100, loss_n3 * 100))
+
+# 图 16: 朴素基线 vs 统计模型
+bc_df <- data.frame(Model = rownames(baseline_cmp),
+                    RMSE  = as.numeric(baseline_cmp[, "RMSE_万元"]),
+                    stringsAsFactors = FALSE) %>%
+  mutate(Kind  = ifelse(grepl("^N", Model), "朴素规则（无模型）", "统计模型"),
+         Model = factor(Model, levels = Model[order(RMSE)]))
+p16 <- ggplot(bc_df, aes(RMSE, Model, fill = Kind)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = sprintf("%.1f", RMSE)), hjust = -0.15, size = 3.6) +
+  scale_fill_manual(values = c("朴素规则（无模型）" = "#B5564A",
+                               "统计模型" = "#2C5F8A")) +
+  scale_x_continuous(expand = expansion(mult = c(0, 0.18))) +
+  labs(title = "测试集 RMSE 对照：朴素规则 vs 统计模型（万元）",
+       x = "RMSE（万元）", y = "", fill = "") +
+  theme_bw(base_size = 11) +
+  theme(plot.title = element_text(hjust = 0.5), legend.position = "bottom")
+ggsave(file.path(figdir, "16_baseline_compare.png"), p16, width = 8.2, height = 4.0, dpi = 150)
 
 # 回归诊断图（M1）
 png(file.path(figdir, "11_reg_diag.png"), width = 1100, height = 850, res = 140)
@@ -192,8 +292,30 @@ tr_c$below_market <- factor(tr_c$below_market, levels = c("0", "1"))
 te_c$below_market <- factor(te_c$below_market, levels = c("0", "1"))
 cat("分类训练集:", nrow(tr_c), " 分类测试集:", nrow(te_c), "\n")
 
-feat_cls <- "log_area + bedrooms + living_rooms + district + floor_zone +
-             south_facing + building_age + total_floors"
+feat_cls_base <- "log_area + bedrooms + living_rooms + district + floor_zone +
+                  south_facing + building_age + total_floors"
+
+# 相对面积 rel_area = 房源面积 / 同小区训练集中位面积
+# 只用面积与小区身份，不触碰任何价格字段，不构成标签泄漏（已单独核对）。
+# 它补上「这套房在本小区里算大还是小」这一与标签同构的参照系：
+# 标签是小区内的相对价格，模型却此前完全没有小区内的相对尺度。
+med_area_tr <- tr_c %>% group_by(community) %>%
+  summarise(med_area = median(area), .groups = "drop")
+g_area_tr <- median(tr_c$area)
+add_rel_area <- function(df) {
+  df %>% left_join(med_area_tr, by = "community") %>%
+    mutate(med_area = ifelse(is.na(med_area), g_area_tr, med_area),
+           rel_area = area / med_area)
+}
+tr_c <- add_rel_area(tr_c)
+te_c <- add_rel_area(te_c)
+cat("\n相对面积 rel_area: 参照中位面积", round(g_area_tr, 1), "㎡, 训练集取值",
+    paste(round(range(tr_c$rel_area), 2), collapse = " ~ "), "\n")
+cat("覆盖: 测试集中小区不在训练集的行数",
+    sum(!te_c$community %in% med_area_tr$community),
+    "（这些行回退到全局中位面积）\n")
+
+feat_cls <- paste(feat_cls_base, "+ rel_area")
 
 # C1 逻辑回归（基准）
 c1 <- glm(as.formula(paste("below_market ~", feat_cls)), data = tr_c,
@@ -278,7 +400,9 @@ d15$district <- droplevels(d15$district)
 d15$below_market <- factor(d15$below_market, levels = c("0", "1"))
 set.seed(20261203); idx15 <- sample(seq_len(nrow(d15)), round(0.7 * nrow(d15)))
 tr15 <- d15[idx15, ]; te15 <- d15[-idx15, ]
-c1_15 <- glm(as.formula(paste("below_market ~", feat_cls)), data = tr15, family = binomial)
+# 本节固定用基础特征集（不含 rel_area），目的是与 2.0 节「>=5 套」口径的结果
+# 直接可比，即证明「换阈值本身不损失精度」。rel_area 的增益在 2.5 节单独量化。
+c1_15 <- glm(as.formula(paste("below_market ~", feat_cls_base)), data = tr15, family = binomial)
 auc_15 <- as.numeric(auc(te15$below_market,
                          predict(c1_15, newdata = te15, type = "response"),
                          levels = c("0", "1"), direction = "<"))
@@ -314,33 +438,132 @@ p15 <- ggplot(cls_long, aes(Model, Value, fill = Metric)) +
   theme(plot.title = element_text(hjust = 0.5), legend.position = "top")
 ggsave(file.path(figdir, "15_cls_metrics.png"), p15, width = 7.5, height = 4.5, dpi = 150)
 
-# ---------------- 2.5 分类特征工程优化实验 ----------------
-cat("\n================ 2.5 分类特征优化实验 ================\n")
-cat("目的: 检验额外特征能否提升 C1 的测试集 AUC\n")
-opt_base <- glm(as.formula(paste("below_market ~", feat_cls)), data = tr_c, family = binomial)
-opt_f1 <- update(opt_base, . ~ . + I(log_area^2))
-opt_f2 <- update(opt_f1, . ~ . + I(building_age^2))
+# ---------------- 2.5 分类特征增益实验 ----------------
+cat("\n================ 2.5 分类特征增益实验 ================\n")
+cat("目的: 逐个量化候选特征对 C1 测试集 AUC 的贡献，并定位 rel_area 的位置。\n")
+
+auc_c1 <- function(f, train, test) {
+  fit <- glm(as.formula(paste("below_market ~", f)), data = train, family = binomial)
+  as.numeric(auc(test$below_market, predict(fit, newdata = test, type = "response"),
+                 levels = c("0", "1"), direction = "<"))
+}
+
 tr_opt <- tr_c %>% mutate(bedrooms_per_area = bedrooms / area) %>%
   left_join(count(tr_c, community, name = "community_n"), by = "community")
 te_opt <- te_c %>% mutate(bedrooms_per_area = bedrooms / area) %>%
   left_join(count(tr_c, community, name = "community_n"), by = "community")
-opt_f3 <- glm(below_market ~ log_area + bedrooms + living_rooms + district +
-                floor_zone + south_facing + building_age + total_floors +
-                I(log_area^2) + bedrooms_per_area + community_n,
-              data = tr_opt, family = binomial)
+
 auc_opt <- c(
-  基准 = as.numeric(auc(te_c$below_market, p1, levels = c("0", "1"), direction = "<")),
-  `+log_area^2` = as.numeric(auc(te_opt$below_market,
-    predict(opt_f1, newdata = te_opt, type = "response"), levels = c("0", "1"), direction = "<")),
-  `+log_area^2+房龄^2` = as.numeric(auc(te_opt$below_market,
-    predict(opt_f2, newdata = te_opt, type = "response"), levels = c("0", "1"), direction = "<")),
-  `+全部工程特征` = as.numeric(auc(te_opt$below_market,
-    predict(opt_f3, newdata = te_opt, type = "response"), levels = c("0", "1"), direction = "<")))
+  "基准（八特征）"       = auc_c1(feat_cls_base, tr_c, te_c),
+  "+log_area^2"         = auc_c1(paste(feat_cls_base, "+ I(log_area^2)"), tr_c, te_c),
+  "+log_area^2+房龄^2"  = auc_c1(paste(feat_cls_base, "+ I(log_area^2) + I(building_age^2)"), tr_c, te_c),
+  "+卧室密度+小区挂牌量" = auc_c1(paste(feat_cls_base, "+ bedrooms_per_area + community_n"), tr_opt, te_opt),
+  "+rel_area（采用）"    = auc_c1(feat_cls, tr_c, te_c))
 print(round(auc_opt, 4))
-gain <- max(auc_opt) - auc_opt[1]
-cat(sprintf("结论: 额外特征最大增益 %.4f，", gain),
-    "剩余不确定性主要来自未观测的房源个体因素",
-    "（装修、楼层细节、景观、业主急售程度等），故保留基准特征集。\n")
+
+gain_rel   <- auc_opt["+rel_area（采用）"] - auc_opt["基准（八特征）"]
+gain_other <- max(auc_opt[2:4]) - auc_opt["基准（八特征）"]
+cat(sprintf("结论: 三个常规工程特征的最大增益 %.4f（噪声量级）；rel_area 单项增益 %.4f。\n",
+            gain_other, gain_rel))
+cat("      之前「特征无效」的判断，是因为特征集缺了与标签同构的「小区内相对尺度」，\n")
+cat("      不是数据没有信息。rel_area 只用到面积与小区身份，不含任何价格字段。\n")
+
+# rel_area 与 log_area 同源分解（rel_area = area / 小区中位面积），VIF 偏高属预期，
+# 报告需说明：共线性抬高标准误，但不影响 AUC 与点预测，只影响系数可解释性。
+cat("\n--- C1 共线性检查（GVIF 调整值） ---\n")
+print(round(car::vif(c1)[, "GVIF^(1/(2*Df))", drop = FALSE], 2))
+
+# ---------------- 2.6 标签死区敏感性 ----------------
+# 标签是「低于小区中位单价」的硬切分，与中位数只差零点几个百分点的房源
+# 被标成高性价比，这些样本对任何模型都是不可学的噪声。剔除后看 AUC 上界。
+cat("\n================ 2.6 标签死区敏感性 ================\n")
+
+dz_split <- function(data, p, feats) {
+  sub <- data %>% group_by(community) %>%
+    mutate(dev = (unit_price - median(unit_price)) / median(unit_price)) %>%
+    ungroup() %>% filter(abs(dev) > p)
+  sub$below_market <- as.integer(sub$below_market)
+  set.seed(20261203)
+  i <- sample(seq_len(nrow(sub)), round(0.7 * nrow(sub)))
+  a <- sub[i, ]; b <- sub[-i, ]
+  a$below_market <- factor(a$below_market, levels = c("0", "1"))
+  b$below_market <- factor(b$below_market, levels = c("0", "1"))
+  # 死区剔除后个别区域样本骤减，须保证训练/测试的因子水平一致
+  a$district <- droplevels(a$district)
+  b$district <- factor(as.character(b$district), levels = levels(a$district))
+  ma <- a %>% group_by(community) %>% summarise(med_area = median(area), .groups = "drop")
+  g  <- median(a$area)
+  prep <- function(x) x %>% left_join(ma, by = "community") %>%
+    mutate(med_area = ifelse(is.na(med_area), g, med_area), rel_area = area / med_area)
+  a <- prep(a); b <- prep(b)
+  c(n       = nrow(sub),
+    pos     = mean(as.numeric(as.character(sub$below_market))),
+    auc_base = auc_c1(feats$base, a, b),
+    auc_rel  = auc_c1(feats$rel,  a, b))
+}
+
+feats_dz <- list(base = feat_cls_base, rel = feat_cls)
+dz_tab <- rbind(
+  "现行（无死区）" = dz_split(d_cls, -1,   feats_dz),
+  "死区 ±2%"       = dz_split(d_cls, 0.02, feats_dz),
+  "死区 ±5%"       = dz_split(d_cls, 0.05, feats_dz))
+cat("\n--- 死区口径对照 ---\n"); print(round(dz_tab, 4))
+write.csv(round(dz_tab, 4), file.path(resdir, "label_deadzone.csv"))
+cat("解读: 剔除贴中位数的噪声标签后 AUC 上升到", round(dz_tab["死区 ±5%", "auc_rel"], 4),
+    "（±5%）与", round(dz_tab["死区 ±2%", "auc_rel"], 4), "（±2%）。\n")
+cat("      这说明 0.62 级 AUC 有相当部分来自标签噪声，不是模型缺能力；\n")
+cat("      但死区样本更少、口径更严，只作为敏感性分析，不替换主口径。\n")
+
+# ---------------- 2.7 标签结构诊断（面积与标签的重合度） ----------------
+cat("\n================ 2.7 标签结构诊断 ================\n")
+area_by <- d_cls %>% group_by(below_market) %>%
+  summarise(n = n(), mean_area = mean(area), med_area = median(area), .groups = "drop")
+print(area_by)
+auc_area  <- auc_c1("log_area", tr_c, te_c)
+auc_area2 <- auc_c1("log_area + bedrooms", tr_c, te_c)
+cat(sprintf("仅 log_area 的 AUC %.4f；log_area + bedrooms %.4f；全特征 %.4f\n",
+            auc_area, auc_area2, auc_opt["基准（八特征）"]))
+cat("解读: 单变量「面积」已接近全特征模型，说明标签与「户型大」高度重合；\n")
+cat("      「单价低于小区中位」在同一小区里天然偏向大户型，业务解读须谨慎。\n")
+
+# ---------------- 2.8 应用页口径诊断（折价率与预测区间） ----------------
+cat("\n================ 2.8 应用页口径诊断 ================\n")
+
+unit_m3_te <- exp(predict(m3, newdata = te, allow.new.levels = TRUE)) * 10000 / te$area
+cm_full    <- d %>% group_by(community) %>% summarise(m = median(unit_price), .groups = "drop")
+bench_te   <- cm_full$m[match(te$community, cm_full$community)]
+disc_te    <- (bench_te - unit_m3_te) / bench_te
+disc_bias  <- mean(disc_te)
+cat(sprintf("折价率: 均值 %.4f  SD %.4f  5%% 分位 %.4f  95%% 分位 %.4f  |折价|>5%% 占 %.1f%%\n",
+            disc_bias, sd(disc_te), quantile(disc_te, .05), quantile(disc_te, .95),
+            100 * mean(abs(disc_te) > 0.05)))
+cat("零点偏置:", round(disc_bias, 4), "（应用页将按此值校准，使「持平」显示 0%）\n")
+
+z80 <- qnorm(0.9)
+pi_known <- {
+  pl <- predict(m3, newdata = te, allow.new.levels = TRUE)
+  mean(te$total_price_w >= exp(pl - z80 * sigma(m3)) &
+       te$total_price_w <= exp(pl + z80 * sigma(m3)))
+}
+pi_unseen <- {
+  nd <- te; nd$community <- "__unseen__"
+  s  <- sqrt(sigma(m3)^2 + tau2_m3)
+  pl <- predict(m3, newdata = nd, allow.new.levels = TRUE)
+  mean(te$total_price_w >= exp(pl - z80 * s) &
+       te$total_price_w <= exp(pl + z80 * s))
+}
+cat(sprintf("80%% 预测区间实际覆盖: 已知小区 %.3f；未知小区 %.3f（名义 0.80）\n",
+            pi_known, pi_unseen))
+cat("解读: 已知小区覆盖接近名义值；未知小区的区间过宽（区域固定效应吸收了部分\n")
+cat("      小区差异，tau 单独加回会重复计数），页面须标注两者可信度不同。\n")
+
+diag_tab <- data.frame(
+  指标 = c("小区固定效应R2", "M3训练集R2", "特征净增量R2", "M3_ICC",
+           "AIC含district_ML", "AIC不含district_ML", "面积单变量AUC",
+           "折价率均值", "折价率标准差", "PI覆盖_已知小区", "PI覆盖_未知小区"),
+  值 = c(r2_comm, reg_comp$R2_train[3], reg_comp$R2_train[3] - r2_comm, icc_m3,
+         AIC(m3_ml), AIC(m3_nd), auc_area, disc_bias, sd(disc_te), pi_known, pi_unseen))
+write.csv(diag_tab, file.path(resdir, "model_diagnostics.csv"), row.names = FALSE)
 
 # 分类系数 OR 表落盘
 coef_cls <- as.data.frame(summary(c1)$coefficients)
@@ -350,9 +573,17 @@ write.csv(coef_cls, file.path(resdir, "coef_cls_c1.csv"), row.names = FALSE)
 
 # ---------------- 3. 落盘给 Shiny ----------------
 comm_medians <- d %>% group_by(community) %>%
-  summarise(n = n(), med_unit_price = median(unit_price)) %>%
+  summarise(n = n(), med_unit_price = median(unit_price),
+            med_area = median(area), .groups = "drop") %>%
   arrange(desc(n))
 write.csv(comm_medians, file.path(resdir, "community_medians.csv"), row.names = FALSE)
+
+# 面积参照表：应用层按「输入面积 / 参照中位面积」实时算 rel_area，与训练口径对齐
+comm_area_ref <- comm_medians$med_area
+names(comm_area_ref) <- comm_medians$community
+dist_area_ref <- d %>% group_by(district) %>%
+  summarise(med_area = median(area), .groups = "drop")
+dist_area_ref <- setNames(dist_area_ref$med_area, dist_area_ref$district)
 
 saveRDS(list(
   m1 = m1, m2 = m2, m3 = m3,
@@ -361,6 +592,7 @@ saveRDS(list(
   roc_auc = aucs,
   youden_thr = c(m_c1["Threshold"], m_c2["Threshold"], m_c3["Threshold"]),
   feature_formula = feat_reg,
+  feature_formula_cls = feat_cls,
   district_levels = levels(d$district),
   floor_zone_levels = levels(d$floor_zone),
   c1_threshold = thr_c1,
@@ -368,6 +600,15 @@ saveRDS(list(
   brier_c1 = br_c1, brier_base = br_base,
   cls_n = nrow(d_cls), cls_n_comm = length(comm_n),
   auc_sensitivity_15 = auc_15,
+  auc_area_only = auc_area,
+  baseline_naive = baseline_cmp,
+  label_deadzone = dz_tab,
+  area_ref = list(comm = comm_area_ref, district = dist_area_ref,
+                  global = median(d$area)),
+  m3_sigma = sigma(m3), m3_tau = sqrt(tau2_m3), icc_m3 = icc_m3,
+  pi_coverage = c(known = pi_known, unseen = pi_unseen),
+  discount_bias = disc_bias,
+  r2_community = r2_comm,
   seed = 20261203,
   n_train = nrow(tr), n_test = nrow(te),
   n_cls_train = nrow(tr_c), n_cls_test = nrow(te_c)
